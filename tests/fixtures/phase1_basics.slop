@@ -1,0 +1,6 @@
+-- Phase 1: basic literal printing
+print(42)
+print("hello sloplang")
+print(true)
+print(false)
+print(3.14)

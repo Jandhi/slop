@@ -1,0 +1,20 @@
+---
+Most Common Character
+
+Given a string, find the character that appears most often.
+If there's a tie, any of the most common is fine.
+
+Print the character and its count like: "e: 3"
+---
+
+let text = "abracadabra"
+
+-- Your solution here:
+
+text
+| chars
+| group_by ?
+| map pt -> [pt[0], len pt[1]]
+| max_by ?[1]
+| first
+| print

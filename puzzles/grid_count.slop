@@ -1,0 +1,32 @@
+---
+Grid Island Count (simplified)
+
+Given a grid of . (water) and # (land), count how many
+land cells are reachable from the top-left land cell using
+flood_fill. Then count the total number of land cells.
+
+Part 1: How many land cells are in the connected region
+        starting from the first # found (top-to-bottom, left-to-right)?
+Part 2: How many total # cells are in the grid?
+---
+
+let data = """
+..##..
+..#...
+......
+.###..
+.#.#..
+......
+"""
+
+-- Your solution here:
+
+let g = grid data
+    "#" => 1
+    _ => 0
+
+part 1
+    flood_fill({ grid: g, start: [0, 2], walkable: ? == 1 }) | len
+
+part 2
+    data | chars | where ? == "#" | count

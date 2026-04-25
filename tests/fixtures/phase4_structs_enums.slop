@@ -1,0 +1,45 @@
+-- Phase 4: maps, structs, enums, match
+
+-- Anonymous map/object
+let point = { x: 3, y: 4 }
+point.x + point.y | print
+
+-- Nested maps
+let robot = { pos: { x: 0, y: 0 }, vel: { x: 1, y: -1 } }
+robot.vel.x | print
+
+-- Named struct (same as map but with type tag)
+struct Point { x, y }
+let p = Point { x: 10, y: 20 }
+p.x | print
+
+-- Enum with bare variants
+enum Direction { Up, Down, Left, Right }
+let d = Direction::Up
+
+-- Match on enum
+let label = match d
+	Direction::Up => "up"
+	Direction::Down => "down"
+	Direction::Left => "left"
+	Direction::Right => "right"
+label | print
+
+-- Enum with data
+enum Tile { Wall, Empty, Box { pos } }
+let t = Tile::Box { pos: Point { x: 5, y: 3 } }
+
+-- Match with destructuring
+let value = match t
+	Tile::Wall => 0
+	Tile::Empty => 0
+	Tile::Box { pos } => pos.x + pos.y
+value | print
+
+-- Sets
+let s = {1, 2, 3, 2, 1}
+s | print
+
+-- List index access
+let nums = [10, 20, 30]
+nums[1] | print

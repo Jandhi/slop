@@ -1,0 +1,23 @@
+---
+Puzzle: Calorie Counting (inspired by AoC 2022 Day 1)
+
+Elves are carrying food. Each elf's inventory is a group of numbers
+separated by blank lines. Find:
+
+Part 1: The elf carrying the most total calories.
+Part 2: The total calories carried by the top 3 elves.
+---
+
+let data = "1000\n2000\n3000\n\n4000\n\n5000\n6000\n\n7000\n8000\n9000\n\n10000"
+
+-- Split into elf groups, parse and sum each
+let totals = data | split "\n\n" | map g ->
+	g | ints | sum
+
+-- Part 1: max calories
+part 1
+	totals | max
+
+-- Part 2: top 3 sum
+part 2
+	totals | order_by ? | reverse | take 3 | sum

@@ -1,0 +1,25 @@
+---
+Number Transform Pipeline
+
+Given a list of numbers:
+
+Part 1: Take all even numbers, double them, and sum the result.
+Part 2: Find the product of the 3 largest odd numbers.
+---
+
+let nums = [12, 7, 3, 14, 9, 2, 15, 8, 11, 6, 1, 13, 4, 10, 5]
+
+-- Your solution here:
+
+part 1
+	nums
+	| where even
+	| map ? * 2
+	| sum
+
+part 2
+	nums 
+	| where odd
+	| order_by -?
+	| take 3
+	| product

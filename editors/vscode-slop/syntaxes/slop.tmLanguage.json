@@ -1,0 +1,180 @@
+{
+    "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+    "name": "Slop",
+    "scopeName": "source.slop",
+    "patterns": [
+        { "include": "#block-comment" },
+        { "include": "#line-comment" },
+        { "include": "#multiline-string" },
+        { "include": "#multiline-string-single" },
+        { "include": "#string" },
+        { "include": "#string-single" },
+        { "include": "#number" },
+        { "include": "#keyword" },
+        { "include": "#constant" },
+        { "include": "#builtin" },
+        { "include": "#operator" },
+        { "include": "#enum-variant" },
+        { "include": "#struct-name" },
+        { "include": "#placeholder" },
+        { "include": "#punctuation" }
+    ],
+    "repository": {
+        "block-comment": {
+            "name": "comment.block.slop",
+            "begin": "---",
+            "end": "---"
+        },
+        "line-comment": {
+            "name": "comment.line.double-dash.slop",
+            "match": "--.*$"
+        },
+        "multiline-string": {
+            "name": "string.quoted.triple.slop",
+            "begin": "\"\"\"",
+            "end": "\"\"\"",
+            "patterns": [
+                {
+                    "name": "meta.interpolation.slop",
+                    "begin": "\\{",
+                    "end": "\\}",
+                    "beginCaptures": { "0": { "name": "punctuation.definition.interpolation.begin.slop" } },
+                    "endCaptures": { "0": { "name": "punctuation.definition.interpolation.end.slop" } },
+                    "patterns": [{ "include": "source.slop" }]
+                }
+            ]
+        },
+        "multiline-string-single": {
+            "name": "string.quoted.triple.slop",
+            "begin": "'''",
+            "end": "'''",
+            "patterns": [
+                {
+                    "name": "meta.interpolation.slop",
+                    "begin": "\\{",
+                    "end": "\\}",
+                    "beginCaptures": { "0": { "name": "punctuation.definition.interpolation.begin.slop" } },
+                    "endCaptures": { "0": { "name": "punctuation.definition.interpolation.end.slop" } },
+                    "patterns": [{ "include": "source.slop" }]
+                }
+            ]
+        },
+        "string": {
+            "name": "string.quoted.double.slop",
+            "begin": "\"",
+            "end": "\"",
+            "patterns": [
+                {
+                    "name": "constant.character.escape.slop",
+                    "match": "\\\\[nrt\\\\\"'{}]"
+                },
+                {
+                    "name": "meta.interpolation.slop",
+                    "begin": "\\{",
+                    "end": "\\}",
+                    "beginCaptures": { "0": { "name": "punctuation.definition.interpolation.begin.slop" } },
+                    "endCaptures": { "0": { "name": "punctuation.definition.interpolation.end.slop" } },
+                    "patterns": [{ "include": "source.slop" }]
+                }
+            ]
+        },
+        "string-single": {
+            "name": "string.quoted.single.slop",
+            "begin": "'",
+            "end": "'",
+            "patterns": [
+                {
+                    "name": "constant.character.escape.slop",
+                    "match": "\\\\[nrt\\\\'\"{}]"
+                },
+                {
+                    "name": "meta.interpolation.slop",
+                    "begin": "\\{",
+                    "end": "\\}",
+                    "beginCaptures": { "0": { "name": "punctuation.definition.interpolation.begin.slop" } },
+                    "endCaptures": { "0": { "name": "punctuation.definition.interpolation.end.slop" } },
+                    "patterns": [{ "include": "source.slop" }]
+                }
+            ]
+        },
+        "number": {
+            "patterns": [
+                {
+                    "name": "constant.numeric.float.slop",
+                    "match": "\\b\\d+\\.\\d+\\b"
+                },
+                {
+                    "name": "constant.numeric.integer.slop",
+                    "match": "\\b\\d+\\b"
+                }
+            ]
+        },
+        "keyword": {
+            "name": "keyword.control.slop",
+            "match": "\\b(let|mut|if|else|for|in|loop|break|match|struct|enum|grid|part|input|return)\\b"
+        },
+        "constant": {
+            "name": "constant.language.slop",
+            "match": "\\b(true|false|nil)\\b"
+        },
+        "builtin": {
+            "name": "support.function.slop",
+            "match": "\\b(print|lines|words|chars|ints|split|trim|int|float|map|where|flat_map|find|zip|enumerate|sum|product|min|max|count|len|first|any|all|fold|min_by|max_by|order_by|at|reverse|distinct|skip|take|abs|gcd|lcm|even|odd|contains|add|remove|push|group_by|keys|values|width|height|neighbors4|neighbors8|bfs|flood_fill|input|part)\\b"
+        },
+        "operator": {
+            "patterns": [
+                {
+                    "name": "keyword.operator.arrow.slop",
+                    "match": "->|=>"
+                },
+                {
+                    "name": "keyword.operator.pipe.slop",
+                    "match": "\\|(?!\\|)"
+                },
+                {
+                    "name": "keyword.operator.comparison.slop",
+                    "match": "==|!=|<=|>=|<|>"
+                },
+                {
+                    "name": "keyword.operator.logical.slop",
+                    "match": "&&|\\|\\||!"
+                },
+                {
+                    "name": "keyword.operator.arithmetic.slop",
+                    "match": "[+\\-*/%&^]"
+                },
+                {
+                    "name": "keyword.operator.assignment.slop",
+                    "match": "="
+                }
+            ]
+        },
+        "enum-variant": {
+            "match": "([A-Z][a-zA-Z0-9]*)::([A-Z][a-zA-Z0-9]*)",
+            "captures": {
+                "1": { "name": "entity.name.type.slop" },
+                "2": { "name": "entity.name.tag.slop" }
+            }
+        },
+        "struct-name": {
+            "name": "entity.name.type.slop",
+            "match": "\\b[A-Z][a-zA-Z0-9]*\\b"
+        },
+        "placeholder": {
+            "name": "variable.language.placeholder.slop",
+            "match": "\\?"
+        },
+        "punctuation": {
+            "patterns": [
+                {
+                    "name": "punctuation.separator.slop",
+                    "match": "[,:]"
+                },
+                {
+                    "name": "punctuation.accessor.slop",
+                    "match": "\\."
+                }
+            ]
+        }
+    }
+}

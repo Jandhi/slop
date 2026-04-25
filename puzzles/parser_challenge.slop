@@ -1,0 +1,38 @@
+---
+Log Parser
+
+Parse a log file. Each line has a timestamp, level, and message
+separated by | characters.
+
+Part 1: How many ERROR lines are there?
+Part 2: What is the message of the first WARN line?
+---
+
+let logs = """
+10:23|INFO|server started
+10:24|ERROR|connection refused
+10:25|INFO|retrying
+10:26|WARN|disk space low
+10:27|ERROR|timeout
+10:28|INFO|connection established
+10:30|WARN|memory usage high
+10:31|ERROR|query failed
+"""
+
+-- Your solution here:
+
+part 1
+	logs
+	| lines
+	| map c ->
+		split c "|"
+	| where ?[1] == "ERROR"
+	| count
+
+part 2
+	logs
+	| lines
+	| map c ->
+		split c "|"
+	| find ?[1] == "WARN"
+	| at 2

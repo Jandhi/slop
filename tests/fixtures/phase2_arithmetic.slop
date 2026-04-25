@@ -1,0 +1,9 @@
+-- Phase 2: arithmetic, variables, blocks
+let x = 10
+let y = 3
+print(x + y * 2)
+print(x - y)
+print(x / y)
+print(x % y)
+print(-5)
+print(!true)

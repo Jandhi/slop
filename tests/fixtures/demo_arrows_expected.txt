@@ -1,0 +1,9 @@
+10
+7
+positive
+negative
+30
+hello sloplang
+42
+11
+15

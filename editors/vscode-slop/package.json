@@ -1,0 +1,28 @@
+{
+    "name": "sloplang",
+    "displayName": "Sloplang",
+    "description": "Syntax highlighting for the Slop programming language",
+    "version": "0.1.0",
+    "publisher": "sloplang",
+    "engines": {
+        "vscode": "^1.75.0"
+    },
+    "categories": ["Programming Languages"],
+    "contributes": {
+        "languages": [
+            {
+                "id": "slop",
+                "aliases": ["Slop", "sloplang"],
+                "extensions": [".slop"],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "slop",
+                "scopeName": "source.slop",
+                "path": "./syntaxes/slop.tmLanguage.json"
+            }
+        ]
+    }
+}

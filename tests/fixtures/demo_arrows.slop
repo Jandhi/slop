@@ -1,0 +1,34 @@
+-- Demo: arrow lambdas and paren-free calls
+
+-- Single param arrow
+let double = x -> x * 2
+print (double 5)
+
+-- Multi param arrow
+let add = (a, b) -> a + b
+print (add 3 4)
+
+-- Block body arrow
+let classify = x ->
+	if x > 0
+		"positive"
+	else
+		"negative"
+print (classify 5)
+print (classify (-3))
+
+-- Closures with arrows
+let multiplier = factor -> x -> x * factor
+let triple = multiplier 3
+print (triple 10)
+
+-- Paren-free print
+print "hello sloplang"
+print 42
+
+-- Pipelines with arrows
+let inc = x -> x + 1
+print (5 | double | inc)
+
+-- Pipeline with paren-free arg
+print (10 | add 5)

@@ -1,0 +1,25 @@
+-- Phase 3: if/else, for, loop, arrow lambdas, pipes
+let x = 5
+let sign = if x > 0
+	"positive"
+else
+	"negative"
+print sign
+
+let double = x -> x * 2
+print (double 7)
+
+print (5 | double)
+
+let nums = [1, 2, 3, 4, 5]
+for n in nums
+	print n
+
+let mut sum = 0
+let mut i = 0
+let result = loop
+	i = i + 1
+	sum = sum + i
+	if i == 5
+		break sum
+print result

@@ -1,0 +1,11 @@
+-- Phase 2: blocks and scoping
+let result =
+	let a = 5
+	let b = 10
+	a + b
+print(result)
+
+let mut counter = 0
+counter = counter + 1
+counter = counter + 1
+print(counter)

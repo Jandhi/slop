@@ -1,0 +1,24 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Run slop",
+            "type": "shell",
+            "command": "${workspaceFolder}/target/debug/slop",
+            "args": ["${file}"],
+            "group": { "kind": "build", "isDefault": true },
+            "presentation": {
+                "clear": true,
+                "focus": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Check slop",
+            "type": "shell",
+            "command": "${workspaceFolder}/target/debug/slop",
+            "args": ["check", "${file}"],
+            "problemMatcher": []
+        }
+    ]
+}
