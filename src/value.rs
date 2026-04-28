@@ -31,6 +31,9 @@ pub enum Value {
         name: String,
         func: fn(&[Value]) -> Result<Value, String>,
     },
+    CallbackBuiltin {
+        name: String,
+    },
     Grid {
         cells: Vec<Vec<Value>>, // rows of columns
         width: usize,
@@ -117,6 +120,27 @@ impl Value {
         }
     }
 
+    /// Coerce to a list of values: List passes through, String becomes single-char strings.
+    pub fn as_list(&self) -> Option<Vec<Value>> {
+        match self {
+            Value::List(items) => Some(items.clone()),
+            Value::Str(s) => Some(s.chars().map(|c| Value::Str(c.to_string())).collect()),
+            _ => None,
+        }
+    }
+
+    /// If all items are single-char strings, rejoin into a String; otherwise return as List.
+    pub fn rejoin_chars(items: &[Value]) -> Value {
+        let mut s = String::new();
+        for item in items {
+            match item {
+                Value::Str(c) if c.len() == 1 => s.push_str(c),
+                _ => return Value::List(items.to_vec()),
+            }
+        }
+        Value::Str(s)
+    }
+
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Int(_) => "Int",
@@ -131,6 +155,7 @@ impl Value {
             Value::Grid { .. } => "Grid",
             Value::Fn { .. } => "Fn",
             Value::BuiltinFn { .. } => "BuiltinFn",
+            Value::CallbackBuiltin { .. } => "BuiltinFn",
             Value::Nil => "Nil",
         }
     }
@@ -202,6 +227,7 @@ impl fmt::Display for Value {
             }
             Value::Fn { params, .. } => write!(f, "fn({})", params.join(", ")),
             Value::BuiltinFn { name, .. } => write!(f, "<builtin:{}>", name),
+            Value::CallbackBuiltin { name } => write!(f, "<builtin:{}>", name),
             Value::Nil => write!(f, "nil"),
         }
     }

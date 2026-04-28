@@ -1,27 +1,18 @@
 use crate::value::Value;
 
-/// Convert a string to a list of single-char strings, or return the list as-is.
-fn as_char_list(val: &Value) -> Option<Vec<Value>> {
-    match val {
-        Value::List(items) => Some(items.clone()),
-        Value::Str(s) => Some(s.chars().map(|c| Value::Str(c.to_string())).collect()),
-        _ => None,
-    }
-}
-
-/// Try to rejoin a list of single-char strings back into a string.
-fn try_rejoin(items: &[Value]) -> Value {
-    let mut s = String::new();
-    for item in items {
-        match item {
-            Value::Str(c) if c.len() == 1 => s.push_str(c),
-            _ => return Value::List(items.to_vec()),
-        }
-    }
-    Value::Str(s)
-}
+/// Builtins that need the interpreter (for calling closures or capturing output).
+/// These are registered as `Value::CallbackBuiltin` and dispatched in the interpreter.
+const CALLBACK_BUILTINS: &[&str] = &[
+    "map", "where", "flat_map", "find", "any", "all", "fold", "reduce",
+    "min_by", "max_by", "order_by", "group_by",
+    "bfs", "flood_fill", "part",
+];
 
 pub fn get_builtin(name: &str) -> Option<Value> {
+    if CALLBACK_BUILTINS.contains(&name) {
+        return Some(Value::CallbackBuiltin { name: name.to_string() });
+    }
+
     let func: fn(&[Value]) -> Result<Value, String> = match name {
         // Parsing
         "lines" => builtin_lines,
@@ -30,18 +21,29 @@ pub fn get_builtin(name: &str) -> Option<Value> {
         "ints" => builtin_ints,
         "split" => builtin_split,
         "trim" => builtin_trim,
+        "replace" => builtin_replace,
+        "starts_with" => builtin_starts_with,
+        "ends_with" => builtin_ends_with,
+        "upper" => builtin_upper,
+        "lower" => builtin_lower,
+        "index_of" => builtin_index_of,
         "int" => builtin_int,
         "float" => builtin_float,
+        "bool" => builtin_bool,
 
-        // Transforms
-        "map" => builtin_map,
-        "where" => builtin_where,
-        "flat_map" => builtin_flat_map,
-        "find" => builtin_find,
+        // Transforms (non-callback)
+        "flatten" => builtin_flatten,
         "zip" => builtin_zip,
         "enumerate" => builtin_enumerate,
+        "chunks" => builtin_chunks,
+        "windows" => builtin_windows,
+        "transpose" => builtin_transpose,
+        "frequencies" => builtin_frequencies,
+        "join" => builtin_join,
+        "split_on" => builtin_split_on,
+        "repeat" => builtin_repeat,
 
-        // Aggregation
+        // Aggregation (non-callback)
         "sum" => builtin_sum,
         "product" => builtin_product,
         "min" => builtin_min,
@@ -49,14 +51,10 @@ pub fn get_builtin(name: &str) -> Option<Value> {
         "count" => builtin_count,
         "len" => builtin_len,
         "first" => builtin_first,
-        "any" => builtin_any,
-        "all" => builtin_all,
-        "fold" => builtin_fold,
+        "last" => builtin_last,
 
-        // Ordering
-        "min_by" => builtin_min_by,
-        "max_by" => builtin_max_by,
-        "order_by" => builtin_order_by,
+        // Ordering (non-callback)
+        "sort" => builtin_sort,
         "at" => builtin_at,
         "reverse" => builtin_reverse,
         "distinct" => builtin_distinct,
@@ -65,23 +63,24 @@ pub fn get_builtin(name: &str) -> Option<Value> {
 
         // Math
         "abs" => builtin_abs,
+        "pow" => builtin_pow,
+        "sign" => builtin_sign,
         "gcd" => builtin_gcd,
         "lcm" => builtin_lcm,
         "even" => builtin_even,
         "odd" => builtin_odd,
 
-        // Collections
+        // Collections (non-callback)
         "contains" => builtin_contains,
         "push" => builtin_push,
         "add" => builtin_add,
         "remove" => builtin_remove,
-        "group_by" => builtin_group_by,
         "keys" => builtin_keys,
         "values" => builtin_values,
 
-        // Graph algorithms
-        "bfs" => builtin_bfs,
-        "flood_fill" => builtin_flood_fill,
+        // Combinatorics
+        "choose" => builtin_combine,
+        "permute" => builtin_permute,
 
         // Grid
         "width" => builtin_width,
@@ -90,7 +89,6 @@ pub fn get_builtin(name: &str) -> Option<Value> {
         "neighbors8" => builtin_neighbors8,
 
         // Program structure
-        "part" => builtin_part,
         "input" => builtin_input,
 
         _ => return None,
@@ -101,11 +99,6 @@ pub fn get_builtin(name: &str) -> Option<Value> {
         func,
     })
 }
-
-// These builtins that take function args can't actually call the function
-// from here (they need the interpreter). They're marked as "needs_interp"
-// and handled specially in the interpreter. We use a placeholder.
-// For simple builtins (no callback), we implement them directly.
 
 fn builtin_lines(args: &[Value]) -> Result<Value, String> {
     expect_args("lines", args, 1)?;
@@ -181,6 +174,73 @@ fn builtin_trim(args: &[Value]) -> Result<Value, String> {
     }
 }
 
+fn builtin_replace(args: &[Value]) -> Result<Value, String> {
+    expect_args("replace", args, 3)?;
+    match (&args[0], &args[1], &args[2]) {
+        (Value::Str(s), Value::Str(from), Value::Str(to)) => {
+            Ok(Value::Str(s.replace(from.as_str(), to.as_str())))
+        }
+        _ => Err("replace expects (String, String, String)".to_string()),
+    }
+}
+
+fn builtin_starts_with(args: &[Value]) -> Result<Value, String> {
+    expect_args("starts_with", args, 2)?;
+    match (&args[0], &args[1]) {
+        (Value::Str(s), Value::Str(prefix)) => Ok(Value::Bool(s.starts_with(prefix.as_str()))),
+        _ => Err("starts_with expects (String, String)".to_string()),
+    }
+}
+
+fn builtin_ends_with(args: &[Value]) -> Result<Value, String> {
+    expect_args("ends_with", args, 2)?;
+    match (&args[0], &args[1]) {
+        (Value::Str(s), Value::Str(suffix)) => Ok(Value::Bool(s.ends_with(suffix.as_str()))),
+        _ => Err("ends_with expects (String, String)".to_string()),
+    }
+}
+
+fn builtin_upper(args: &[Value]) -> Result<Value, String> {
+    expect_args("upper", args, 1)?;
+    match &args[0] {
+        Value::Str(s) => Ok(Value::Str(s.to_uppercase())),
+        other => Err(format!("upper expects String, got {}", other.type_name())),
+    }
+}
+
+fn builtin_lower(args: &[Value]) -> Result<Value, String> {
+    expect_args("lower", args, 1)?;
+    match &args[0] {
+        Value::Str(s) => Ok(Value::Str(s.to_lowercase())),
+        other => Err(format!("lower expects String, got {}", other.type_name())),
+    }
+}
+
+fn builtin_index_of(args: &[Value]) -> Result<Value, String> {
+    expect_args("index_of", args, 2)?;
+    match (&args[0], &args[1]) {
+        (Value::Str(s), Value::Str(needle)) => {
+            match s.find(needle.as_str()) {
+                Some(byte_pos) => {
+                    // Convert byte position to char index
+                    let char_idx = s[..byte_pos].chars().count() as i64;
+                    Ok(Value::Int(char_idx))
+                }
+                None => Ok(Value::Nil),
+            }
+        }
+        (Value::List(items), needle) => {
+            for (i, item) in items.iter().enumerate() {
+                if item == needle {
+                    return Ok(Value::Int(i as i64));
+                }
+            }
+            Ok(Value::Nil)
+        }
+        _ => Err("index_of expects (String, String) or (List, value)".to_string()),
+    }
+}
+
 fn builtin_int(args: &[Value]) -> Result<Value, String> {
     expect_args("int", args, 1)?;
     match &args[0] {
@@ -205,60 +265,149 @@ fn builtin_float(args: &[Value]) -> Result<Value, String> {
     }
 }
 
-// -- Builtins that need the interpreter for callbacks --
-// These return a sentinel error that the interpreter intercepts.
-// The interpreter handles map, where, flat_map, any, all, fold, order_by, group_by.
-
-fn builtin_map(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:map:{}", args.len()))
+fn builtin_bool(args: &[Value]) -> Result<Value, String> {
+    expect_args("bool", args, 1)?;
+    Ok(Value::Bool(args[0].is_truthy()))
 }
 
-fn builtin_where(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:where:{}", args.len()))
+fn builtin_flatten(args: &[Value]) -> Result<Value, String> {
+    expect_args("flatten", args, 1)?;
+    match &args[0] {
+        Value::List(items) => {
+            let mut result = Vec::new();
+            for item in items {
+                match item {
+                    Value::List(inner) => result.extend(inner.iter().cloned()),
+                    other => result.push(other.clone()),
+                }
+            }
+            Ok(Value::List(result))
+        }
+        other => Err(format!("flatten expects List, got {}", other.type_name())),
+    }
 }
 
-fn builtin_flat_map(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:flat_map:{}", args.len()))
+fn builtin_chunks(args: &[Value]) -> Result<Value, String> {
+    expect_args("chunks", args, 2)?;
+    let items = match &args[0] {
+        Value::List(items) => items,
+        other => return Err(format!("chunks expects List, got {}", other.type_name())),
+    };
+    let n = match &args[1] {
+        Value::Int(n) if *n > 0 => *n as usize,
+        _ => return Err("chunks expects positive Int size".to_string()),
+    };
+    Ok(Value::List(items.chunks(n).map(|c| Value::List(c.to_vec())).collect()))
 }
 
-fn builtin_find(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:find:{}", args.len()))
+fn builtin_windows(args: &[Value]) -> Result<Value, String> {
+    expect_args("windows", args, 2)?;
+    let items = match &args[0] {
+        Value::List(items) => items,
+        other => return Err(format!("windows expects List, got {}", other.type_name())),
+    };
+    let n = match &args[1] {
+        Value::Int(n) if *n > 0 => *n as usize,
+        _ => return Err("windows expects positive Int size".to_string()),
+    };
+    if n > items.len() {
+        return Ok(Value::List(vec![]));
+    }
+    Ok(Value::List(items.windows(n).map(|w| Value::List(w.to_vec())).collect()))
 }
 
-fn builtin_any(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:any:{}", args.len()))
+fn builtin_transpose(args: &[Value]) -> Result<Value, String> {
+    expect_args("transpose", args, 1)?;
+    match &args[0] {
+        Value::List(rows) => {
+            if rows.is_empty() { return Ok(Value::List(vec![])); }
+            let row_vecs: Vec<&Vec<Value>> = rows.iter().map(|r| match r {
+                Value::List(v) => Ok(v),
+                other => Err(format!("transpose expects List of Lists, got {}", other.type_name())),
+            }).collect::<Result<Vec<_>, _>>()?;
+            let width = row_vecs[0].len();
+            let mut result = Vec::with_capacity(width);
+            for col in 0..width {
+                let mut column = Vec::with_capacity(row_vecs.len());
+                for row in &row_vecs {
+                    if col < row.len() {
+                        column.push(row[col].clone());
+                    }
+                }
+                result.push(Value::List(column));
+            }
+            Ok(Value::List(result))
+        }
+        other => Err(format!("transpose expects List, got {}", other.type_name())),
+    }
 }
 
-fn builtin_all(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:all:{}", args.len()))
+fn builtin_frequencies(args: &[Value]) -> Result<Value, String> {
+    expect_args("frequencies", args, 1)?;
+    match &args[0] {
+        Value::List(items) => {
+            let mut counts = std::collections::BTreeMap::new();
+            for item in items {
+                let key = format!("{}", item);
+                *counts.entry(key).or_insert(0i64) += 1;
+            }
+            Ok(Value::Map(counts.into_iter().map(|(k, v)| (k, Value::Int(v))).collect()))
+        }
+        other => Err(format!("frequencies expects List, got {}", other.type_name())),
+    }
 }
 
-fn builtin_fold(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:fold:{}", args.len()))
+fn builtin_join(args: &[Value]) -> Result<Value, String> {
+    expect_args("join", args, 2)?;
+    let items = match &args[0] {
+        Value::List(items) => items,
+        other => return Err(format!("join expects List, got {}", other.type_name())),
+    };
+    let sep = match &args[1] {
+        Value::Str(s) => s.as_str(),
+        other => return Err(format!("join expects String separator, got {}", other.type_name())),
+    };
+    let parts: Vec<String> = items.iter().map(|v| format!("{}", v)).collect();
+    Ok(Value::Str(parts.join(sep)))
 }
 
-fn builtin_min_by(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:min_by:{}", args.len()))
+fn builtin_split_on(args: &[Value]) -> Result<Value, String> {
+    expect_args("split_on", args, 2)?;
+    let items = match &args[0] {
+        Value::List(items) => items,
+        other => return Err(format!("split_on expects List, got {}", other.type_name())),
+    };
+    let sep = &args[1];
+    let mut result = Vec::new();
+    let mut current = Vec::new();
+    for item in items {
+        if item == sep {
+            result.push(Value::List(std::mem::take(&mut current)));
+        } else {
+            current.push(item.clone());
+        }
+    }
+    result.push(Value::List(current));
+    Ok(Value::List(result))
 }
 
-fn builtin_max_by(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:max_by:{}", args.len()))
+fn builtin_repeat(args: &[Value]) -> Result<Value, String> {
+    expect_args("repeat", args, 2)?;
+    let n = match &args[1] {
+        Value::Int(n) if *n >= 0 => *n as usize,
+        _ => return Err("repeat expects non-negative Int count".to_string()),
+    };
+    match &args[0] {
+        Value::List(items) => Ok(Value::List(items.iter().cloned().cycle().take(items.len() * n).collect())),
+        Value::Str(s) => Ok(Value::Str(s.repeat(n))),
+        other => Ok(Value::List(vec![other.clone(); n])),
+    }
 }
-
-fn builtin_order_by(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:order_by:{}", args.len()))
-}
-
-fn builtin_group_by(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:group_by:{}", args.len()))
-}
-
-// -- Simple builtins (no callback) --
 
 fn builtin_zip(args: &[Value]) -> Result<Value, String> {
     expect_args("zip", args, 2)?;
-    let a = as_char_list(&args[0]).ok_or_else(|| format!("zip expects List or String, got {}", args[0].type_name()))?;
-    let b = as_char_list(&args[1]).ok_or_else(|| format!("zip expects List or String, got {}", args[1].type_name()))?;
+    let a = args[0].as_list().ok_or_else(|| format!("zip expects List or String, got {}", args[0].type_name()))?;
+    let b = args[1].as_list().ok_or_else(|| format!("zip expects List or String, got {}", args[1].type_name()))?;
     let pairs: Vec<Value> = a.iter().zip(b.iter())
         .map(|(x, y)| Value::List(vec![x.clone(), y.clone()]))
         .collect();
@@ -267,7 +416,7 @@ fn builtin_zip(args: &[Value]) -> Result<Value, String> {
 
 fn builtin_enumerate(args: &[Value]) -> Result<Value, String> {
     expect_args("enumerate", args, 1)?;
-    let items = as_char_list(&args[0]).ok_or_else(|| format!("enumerate expects List or String, got {}", args[0].type_name()))?;
+    let items = args[0].as_list().ok_or_else(|| format!("enumerate expects List or String, got {}", args[0].type_name()))?;
     let pairs: Vec<Value> = items.iter().enumerate()
         .map(|(i, v)| Value::List(vec![Value::Int(i as i64), v.clone()]))
         .collect();
@@ -311,9 +460,7 @@ fn builtin_product(args: &[Value]) -> Result<Value, String> {
     }
 }
 
-fn builtin_min(args: &[Value]) -> Result<Value, String> {
-    expect_args("min", args, 1)?;
-    let items = as_char_list(&args[0]).ok_or_else(|| format!("min expects List or String, got {}", args[0].type_name()))?;
+fn min_of_items(items: &[Value]) -> Result<Value, String> {
     if items.is_empty() { return Err("min: empty list".to_string()); }
     let mut best = &items[0];
     for item in &items[1..] {
@@ -327,9 +474,18 @@ fn builtin_min(args: &[Value]) -> Result<Value, String> {
     Ok(best.clone())
 }
 
-fn builtin_max(args: &[Value]) -> Result<Value, String> {
-    expect_args("max", args, 1)?;
-    let items = as_char_list(&args[0]).ok_or_else(|| format!("max expects List or String, got {}", args[0].type_name()))?;
+fn builtin_min(args: &[Value]) -> Result<Value, String> {
+    if args.len() == 1 {
+        let items = args[0].as_list().ok_or_else(|| format!("min expects List or String, got {}", args[0].type_name()))?;
+        min_of_items(&items)
+    } else if args.len() >= 2 {
+        min_of_items(args)
+    } else {
+        Err("min expects at least 1 argument".to_string())
+    }
+}
+
+fn max_of_items(items: &[Value]) -> Result<Value, String> {
     if items.is_empty() { return Err("max: empty list".to_string()); }
     let mut best = &items[0];
     for item in &items[1..] {
@@ -341,6 +497,17 @@ fn builtin_max(args: &[Value]) -> Result<Value, String> {
         }
     }
     Ok(best.clone())
+}
+
+fn builtin_max(args: &[Value]) -> Result<Value, String> {
+    if args.len() == 1 {
+        let items = args[0].as_list().ok_or_else(|| format!("max expects List or String, got {}", args[0].type_name()))?;
+        max_of_items(&items)
+    } else if args.len() >= 2 {
+        max_of_items(args)
+    } else {
+        Err("max expects at least 1 argument".to_string())
+    }
 }
 
 fn builtin_count(args: &[Value]) -> Result<Value, String> {
@@ -362,13 +529,41 @@ fn builtin_len(args: &[Value]) -> Result<Value, String> {
 
 fn builtin_first(args: &[Value]) -> Result<Value, String> {
     expect_args("first", args, 1)?;
-    let items = as_char_list(&args[0]).ok_or_else(|| format!("first expects List or String, got {}", args[0].type_name()))?;
+    let items = args[0].as_list().ok_or_else(|| format!("first expects List or String, got {}", args[0].type_name()))?;
     items.first().cloned().ok_or("first: empty list".to_string())
+}
+
+fn builtin_last(args: &[Value]) -> Result<Value, String> {
+    expect_args("last", args, 1)?;
+    let items = args[0].as_list().ok_or_else(|| format!("last expects List or String, got {}", args[0].type_name()))?;
+    items.last().cloned().ok_or("last: empty list".to_string())
+}
+
+fn builtin_sort(args: &[Value]) -> Result<Value, String> {
+    expect_args("sort", args, 1)?;
+    let is_str = matches!(&args[0], Value::Str(_));
+    let mut items = args[0].as_list().ok_or_else(|| format!("sort expects List or String, got {}", args[0].type_name()))?;
+    items.sort_by(builtins_cmp_values);
+    if is_str { Ok(Value::rejoin_chars(&items)) } else { Ok(Value::List(items)) }
+}
+
+/// Comparison function for sorting values.
+fn builtins_cmp_values(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Int(a), Value::Int(b)) => a.cmp(b),
+        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
+        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+        // Int < Float for cross-type
+        (Value::Int(a), Value::Float(b)) => (*a as f64).partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
+        (Value::Float(a), Value::Int(b)) => a.partial_cmp(&(*b as f64)).unwrap_or(std::cmp::Ordering::Equal),
+        _ => std::cmp::Ordering::Equal,
+    }
 }
 
 fn builtin_at(args: &[Value]) -> Result<Value, String> {
     expect_args("at", args, 2)?;
-    let items = as_char_list(&args[0]).ok_or_else(|| format!("at expects List or String, got {}", args[0].type_name()))?;
+    let items = args[0].as_list().ok_or_else(|| format!("at expects List or String, got {}", args[0].type_name()))?;
     match &args[1] {
         Value::Int(i) => {
             let idx = if *i < 0 { (items.len() as i64 + i) as usize } else { *i as usize };
@@ -394,7 +589,7 @@ fn builtin_reverse(args: &[Value]) -> Result<Value, String> {
 fn builtin_distinct(args: &[Value]) -> Result<Value, String> {
     expect_args("distinct", args, 1)?;
     let is_str = matches!(&args[0], Value::Str(_));
-    let items = as_char_list(&args[0]).ok_or_else(|| format!("distinct expects List or String, got {}", args[0].type_name()))?;
+    let items = args[0].as_list().ok_or_else(|| format!("distinct expects List or String, got {}", args[0].type_name()))?;
     let mut seen = Vec::new();
     let mut result = Vec::new();
     for item in &items {
@@ -403,7 +598,7 @@ fn builtin_distinct(args: &[Value]) -> Result<Value, String> {
             result.push(item.clone());
         }
     }
-    if is_str { Ok(try_rejoin(&result)) } else { Ok(Value::List(result)) }
+    if is_str { Ok(Value::rejoin_chars(&result)) } else { Ok(Value::List(result)) }
 }
 
 fn builtin_skip(args: &[Value]) -> Result<Value, String> {
@@ -442,6 +637,32 @@ fn builtin_abs(args: &[Value]) -> Result<Value, String> {
         Value::Int(n) => Ok(Value::Int(n.abs())),
         Value::Float(f) => Ok(Value::Float(f.abs())),
         other => Err(format!("abs expects number, got {}", other.type_name())),
+    }
+}
+
+fn builtin_pow(args: &[Value]) -> Result<Value, String> {
+    expect_args("pow", args, 2)?;
+    match (&args[0], &args[1]) {
+        (Value::Int(base), Value::Int(exp)) => {
+            if *exp < 0 {
+                Ok(Value::Float((*base as f64).powi(*exp as i32)))
+            } else {
+                Ok(Value::Int(base.pow(*exp as u32)))
+            }
+        }
+        (Value::Float(base), Value::Int(exp)) => Ok(Value::Float(base.powi(*exp as i32))),
+        (Value::Float(base), Value::Float(exp)) => Ok(Value::Float(base.powf(*exp))),
+        (Value::Int(base), Value::Float(exp)) => Ok(Value::Float((*base as f64).powf(*exp))),
+        _ => Err("pow expects (number, number)".to_string()),
+    }
+}
+
+fn builtin_sign(args: &[Value]) -> Result<Value, String> {
+    expect_args("sign", args, 1)?;
+    match &args[0] {
+        Value::Int(n) => Ok(Value::Int(if *n > 0 { 1 } else if *n < 0 { -1 } else { 0 })),
+        Value::Float(f) => Ok(Value::Int(if *f > 0.0 { 1 } else if *f < 0.0 { -1 } else { 0 })),
+        other => Err(format!("sign expects number, got {}", other.type_name())),
     }
 }
 
@@ -571,14 +792,6 @@ fn builtin_remove(args: &[Value]) -> Result<Value, String> {
     }
 }
 
-fn builtin_bfs(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:bfs:{}", args.len()))
-}
-
-fn builtin_flood_fill(args: &[Value]) -> Result<Value, String> {
-    Err(format!("__needs_interp__:flood_fill:{}", args.len()))
-}
-
 fn builtin_width(args: &[Value]) -> Result<Value, String> {
     expect_args("width", args, 1)?;
     match &args[0] {
@@ -626,8 +839,81 @@ fn builtin_neighbors8(args: &[Value]) -> Result<Value, String> {
     }
 }
 
+fn builtin_combine(args: &[Value]) -> Result<Value, String> {
+    expect_args("combine", args, 2)?;
+    let items = match &args[0] {
+        Value::List(items) => items.clone(),
+        other => return Err(format!("combine expects List, got {}", other.type_name())),
+    };
+    let k = match &args[1] {
+        Value::Int(n) => *n as usize,
+        other => return Err(format!("combine expects Int size, got {}", other.type_name())),
+    };
+    let n = items.len();
+    if k > n {
+        return Ok(Value::List(vec![]));
+    }
+    let mut result = Vec::new();
+    let mut indices: Vec<usize> = (0..k).collect();
+    loop {
+        result.push(Value::List(indices.iter().map(|&i| items[i].clone()).collect()));
+        // Find rightmost index that can be incremented
+        let mut i = k;
+        while i > 0 {
+            i -= 1;
+            if indices[i] != i + n - k {
+                break;
+            }
+            if i == 0 && indices[0] == n - k {
+                return Ok(Value::List(result));
+            }
+        }
+        indices[i] += 1;
+        for j in (i + 1)..k {
+            indices[j] = indices[j - 1] + 1;
+        }
+    }
+}
+
+fn builtin_permute(args: &[Value]) -> Result<Value, String> {
+    expect_args("permute", args, 2)?;
+    let items = match &args[0] {
+        Value::List(items) => items.clone(),
+        other => return Err(format!("permute expects List, got {}", other.type_name())),
+    };
+    let k = match &args[1] {
+        Value::Int(n) => *n as usize,
+        other => return Err(format!("permute expects Int size, got {}", other.type_name())),
+    };
+    let n = items.len();
+    if k > n {
+        return Ok(Value::List(vec![]));
+    }
+    let mut result = Vec::new();
+    fn generate(items: &[Value], k: usize, current: &mut Vec<Value>, used: &mut Vec<bool>, result: &mut Vec<Value>) {
+        if current.len() == k {
+            result.push(Value::List(current.clone()));
+            return;
+        }
+        for i in 0..items.len() {
+            if !used[i] {
+                used[i] = true;
+                current.push(items[i].clone());
+                generate(items, k, current, used, result);
+                current.pop();
+                used[i] = false;
+            }
+        }
+    }
+    let mut current = Vec::new();
+    let mut used = vec![false; n];
+    generate(&items, k, &mut current, &mut used, &mut result);
+    Ok(Value::List(result))
+}
+
 fn builtin_input(args: &[Value]) -> Result<Value, String> {
     expect_args("input", args, 1)?;
+    #[cfg(not(target_arch = "wasm32"))]
     match &args[0] {
         Value::Str(path) => {
             std::fs::read_to_string(path)
@@ -636,17 +922,8 @@ fn builtin_input(args: &[Value]) -> Result<Value, String> {
         }
         other => Err(format!("input expects String path, got {}", other.type_name())),
     }
-}
-
-fn builtin_part(args: &[Value]) -> Result<Value, String> {
-    expect_args("part", args, 2)?;
-    match &args[0] {
-        Value::Int(n) => {
-            let text = format!("Part {}: {}", n, args[1]);
-            Err(format!("__needs_print__:{}", text))
-        }
-        other => Err(format!("part expects Int as first argument, got {}", other.type_name())),
-    }
+    #[cfg(target_arch = "wasm32")]
+    Err("input: filesystem not available in browser — input is provided automatically".to_string())
 }
 
 fn builtin_keys(args: &[Value]) -> Result<Value, String> {

@@ -111,7 +111,7 @@
         },
         "keyword": {
             "name": "keyword.control.slop",
-            "match": "\\b(let|mut|if|else|for|in|loop|break|match|struct|enum|grid|part|input|return)\\b"
+            "match": "\\b(let|mut|if|else|for|in|while|loop|break|continue|match|struct|enum|grid|part|input|return|and|or|not)\\b"
         },
         "constant": {
             "name": "constant.language.slop",
@@ -119,7 +119,7 @@
         },
         "builtin": {
             "name": "support.function.slop",
-            "match": "\\b(print|lines|words|chars|ints|split|trim|int|float|map|where|flat_map|find|zip|enumerate|sum|product|min|max|count|len|first|any|all|fold|min_by|max_by|order_by|at|reverse|distinct|skip|take|abs|gcd|lcm|even|odd|contains|add|remove|push|group_by|keys|values|width|height|neighbors4|neighbors8|bfs|flood_fill|input|part)\\b"
+            "match": "\\b(print|lines|words|chars|ints|split|trim|replace|starts_with|ends_with|upper|lower|index_of|int|float|bool|map|where|flat_map|flatten|find|zip|enumerate|chunks|windows|transpose|frequencies|join|split_on|repeat|sum|product|min|max|count|len|first|last|any|all|fold|reduce|sort|min_by|max_by|order_by|at|reverse|distinct|skip|take|abs|pow|sign|gcd|lcm|even|odd|contains|add|remove|push|group_by|keys|values|choose|permute|width|height|neighbors4|neighbors8|bfs|flood_fill|input|part)\\b"
         },
         "operator": {
             "patterns": [
@@ -137,7 +137,7 @@
                 },
                 {
                     "name": "keyword.operator.logical.slop",
-                    "match": "&&|\\|\\||!"
+                    "match": "!"
                 },
                 {
                     "name": "keyword.operator.arithmetic.slop",

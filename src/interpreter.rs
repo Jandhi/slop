@@ -3,21 +3,32 @@ use std::collections::BTreeMap;
 use crate::ast::{BinOp, BindingPattern, Expr, Pattern, UnaryOp};
 use crate::builtins;
 use crate::env::Env;
-use crate::error::SlopError;
+use crate::error::{Signal, SlopError};
 use crate::value::Value;
+
+/// Shorthand for creating a runtime error Signal.
+fn rt_err(msg: impl Into<String>) -> Signal {
+    Signal::Error(SlopError::Runtime(msg.into()))
+}
 
 pub struct Interpreter {
     env: Env,
     output: Vec<String>,
+    input_data: Option<String>,
+    script_dir: Option<std::path::PathBuf>,
 }
 
 const BUILTIN_NAMES: &[&str] = &[
-    "print", "lines", "words", "chars", "ints", "split", "trim", "int", "float",
-    "map", "where", "flat_map", "find", "zip", "enumerate",
-    "sum", "product", "min", "max", "count", "len", "first", "any", "all", "fold",
-    "min_by", "max_by", "order_by", "at", "reverse", "distinct", "skip", "take",
-    "abs", "gcd", "lcm", "even", "odd",
+    "print", "lines", "words", "chars", "ints", "split", "trim",
+    "replace", "starts_with", "ends_with", "upper", "lower", "index_of",
+    "int", "float", "bool",
+    "map", "where", "flat_map", "flatten", "find", "zip", "enumerate",
+    "chunks", "windows", "transpose", "frequencies", "join", "split_on", "repeat",
+    "sum", "product", "min", "max", "count", "len", "first", "last", "any", "all", "fold", "reduce",
+    "min_by", "max_by", "order_by", "sort", "at", "reverse", "distinct", "skip", "take",
+    "abs", "pow", "sign", "gcd", "lcm", "even", "odd",
     "contains", "push", "add", "remove", "group_by", "keys", "values",
+    "choose", "permute",
     "bfs", "flood_fill",
     "width", "height", "neighbors4", "neighbors8",
     "part", "input",
@@ -50,12 +61,25 @@ impl Interpreter {
             }
         }
 
-        Interpreter { env, output: Vec::new() }
+        // Register nil constant
+        env.define("nil".to_string(), Value::Nil, false);
+
+        Interpreter { env, output: Vec::new(), input_data: None, script_dir: None }
+    }
+
+    pub fn with_input(mut self, input: String) -> Self {
+        self.input_data = Some(input);
+        self
+    }
+
+    pub fn with_script_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.script_dir = Some(dir);
+        self
     }
 
     pub fn run(&mut self, exprs: &[Expr]) -> Result<(), SlopError> {
         for expr in exprs {
-            self.eval(expr)?;
+            self.eval(expr).map_err(|s| s.into_error())?;
         }
         Ok(())
     }
@@ -64,7 +88,7 @@ impl Interpreter {
         &self.output
     }
 
-    fn eval(&mut self, expr: &Expr) -> Result<Value, SlopError> {
+    fn eval(&mut self, expr: &Expr) -> Result<Value, Signal> {
         match expr {
             Expr::IntLit(n, _) => Ok(Value::Int(*n)),
             Expr::FloatLit(n, _) => Ok(Value::Float(*n)),
@@ -84,12 +108,12 @@ impl Interpreter {
                 let lval = self.eval(left)?;
                 match op {
                     BinOp::And => {
-                        if !lval.is_truthy() { return Ok(Value::Bool(false)); }
-                        return Ok(Value::Bool(self.eval(right)?.is_truthy()));
+                        if !lval.is_truthy() { return Ok(lval); }
+                        return self.eval(right);
                     }
                     BinOp::Or => {
-                        if lval.is_truthy() { return Ok(Value::Bool(true)); }
-                        return Ok(Value::Bool(self.eval(right)?.is_truthy()));
+                        if lval.is_truthy() { return Ok(lval); }
+                        return self.eval(right);
                     }
                     _ => {}
                 }
@@ -132,15 +156,15 @@ impl Interpreter {
                             if fields.contains_key(field) {
                                 fields.insert(field.clone(), val.clone());
                             } else {
-                                return Err(SlopError::Runtime(format!("struct has no field '{}'", field)));
+                                return Err(rt_err(format!("struct has no field '{}'", field)));
                             }
                         }
-                        other => return Err(SlopError::Runtime(format!("cannot set field on {}", other.type_name()))),
+                        other => return Err(rt_err(format!("cannot set field on {}", other.type_name()))),
                     }
                     self.env.assign(name, obj)?;
                     Ok(val)
                 } else {
-                    Err(SlopError::Runtime("field assignment requires a variable".into()))
+                    Err(rt_err("field assignment requires a variable"))
                 }
             }
 
@@ -155,25 +179,25 @@ impl Interpreter {
                                 Value::Int(i) => {
                                     let i = resolve_index(*i, items.len());
                                     if i >= items.len() {
-                                        return Err(SlopError::Runtime(format!("index {} out of bounds (len {})", i, items.len())));
+                                        return Err(rt_err(format!("index {} out of bounds (len {})", i, items.len())));
                                     }
                                     items[i] = val.clone();
                                 }
-                                other => return Err(SlopError::Runtime(format!("cannot index List with {}", other.type_name()))),
+                                other => return Err(rt_err(format!("cannot index List with {}", other.type_name()))),
                             }
                         }
                         Value::Struct { fields, .. } => {
                             match &idx {
                                 Value::Str(key) => { fields.insert(key.clone(), val.clone()); }
-                                other => return Err(SlopError::Runtime(format!("cannot index Struct with {}", other.type_name()))),
+                                other => return Err(rt_err(format!("cannot index Struct with {}", other.type_name()))),
                             }
                         }
-                        other => return Err(SlopError::Runtime(format!("cannot index-assign on {}", other.type_name()))),
+                        other => return Err(rt_err(format!("cannot index-assign on {}", other.type_name()))),
                     }
                     self.env.assign(name, obj)?;
                     Ok(val)
                 } else {
-                    Err(SlopError::Runtime("index assignment requires a variable".into()))
+                    Err(rt_err("index assignment requires a variable"))
                 }
             }
 
@@ -205,14 +229,15 @@ impl Interpreter {
                             let result = self.eval(body);
                             self.pop_scope();
                             match result {
-                                Err(SlopError::Break(v)) => { last = v; break; }
+                                Err(Signal::Break(v)) => { last = v; break; }
+                                Err(Signal::Continue) => continue,
                                 Err(e) => return Err(e),
                                 Ok(v) => last = v,
                             }
                         }
                         Ok(last)
                     }
-                    other => Err(SlopError::Runtime(format!("cannot iterate over {}", other.type_name()))),
+                    other => Err(rt_err(format!("cannot iterate over {}", other.type_name()))),
                 }
             }
 
@@ -227,14 +252,15 @@ impl Interpreter {
                             let result = self.eval(body);
                             self.pop_scope();
                             match result {
-                                Err(SlopError::Break(v)) => { last = v; break; }
+                                Err(Signal::Break(v)) => { last = v; break; }
+                                Err(Signal::Continue) => continue,
                                 Err(e) => return Err(e),
                                 Ok(v) => last = v,
                             }
                         }
                         Ok(last)
                     }
-                    other => Err(SlopError::Runtime(format!("cannot iterate over {}", other.type_name()))),
+                    other => Err(rt_err(format!("cannot iterate over {}", other.type_name()))),
                 }
             }
 
@@ -242,10 +268,27 @@ impl Interpreter {
                 loop {
                     match self.eval(body) {
                         Ok(_) => continue,
-                        Err(SlopError::Break(val)) => return Ok(val),
+                        Err(Signal::Break(val)) => return Ok(val),
+                        Err(Signal::Continue) => continue,
                         Err(e) => return Err(e),
                     }
                 }
+            }
+
+            Expr::While { cond, body, .. } => {
+                let mut last = Value::Nil;
+                loop {
+                    if !self.eval(cond)?.is_truthy() {
+                        break;
+                    }
+                    match self.eval(body) {
+                        Ok(v) => last = v,
+                        Err(Signal::Break(val)) => { last = val; break; }
+                        Err(Signal::Continue) => continue,
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(last)
             }
 
             Expr::Break(value, _) => {
@@ -253,7 +296,11 @@ impl Interpreter {
                     Some(v) => self.eval(v)?,
                     None => Value::Nil,
                 };
-                Err(SlopError::Break(val))
+                Err(Signal::Break(val))
+            }
+
+            Expr::Continue(_) => {
+                Err(Signal::Continue)
             }
 
             Expr::Fn { params, body, .. } => {
@@ -289,7 +336,7 @@ impl Interpreter {
                     let val = self.eval(item)?;
                     match val.to_sortable() {
                         Some(sv) => { set.insert(sv); }
-                        None => return Err(SlopError::Runtime(format!("cannot put {} in a set", val.type_name()))),
+                        None => return Err(rt_err(format!("cannot put {} in a set", val.type_name()))),
                     }
                 }
                 Ok(Value::Set(set))
@@ -342,15 +389,15 @@ impl Interpreter {
                 match &val {
                     Value::Struct { fields, .. } => {
                         fields.get(field).cloned().ok_or_else(|| {
-                            SlopError::Runtime(format!("no field '{}' on struct", field))
+                            rt_err(format!("no field '{}' on struct", field))
                         })
                     }
                     Value::EnumVariant { fields, .. } => {
                         fields.get(field).cloned().ok_or_else(|| {
-                            SlopError::Runtime(format!("no field '{}' on enum variant", field))
+                            rt_err(format!("no field '{}' on enum variant", field))
                         })
                     }
-                    other => Err(SlopError::Runtime(format!("cannot access field on {}", other.type_name()))),
+                    other => Err(rt_err(format!("cannot access field on {}", other.type_name()))),
                 }
             }
 
@@ -361,21 +408,21 @@ impl Interpreter {
                 match &obj {
                     Value::List(items) => {
                         if idx_vals.len() != 1 {
-                            return Err(SlopError::Runtime("List indexing takes exactly 1 index".into()));
+                            return Err(rt_err("List indexing takes exactly 1 index"));
                         }
                         match &idx_vals[0] {
                             Value::Int(i) => {
                                 let i = resolve_index(*i, items.len());
                                 items.get(i).cloned().ok_or_else(|| {
-                                    SlopError::Runtime(format!("index {} out of bounds (len {})", i, items.len()))
+                                    rt_err(format!("index {} out of bounds (len {})", i, items.len()))
                                 })
                             }
-                            other => Err(SlopError::Runtime(format!("cannot index List with {}", other.type_name()))),
+                            other => Err(rt_err(format!("cannot index List with {}", other.type_name()))),
                         }
                     }
                     Value::Str(s) => {
                         if idx_vals.len() != 1 {
-                            return Err(SlopError::Runtime("String indexing takes exactly 1 index".into()));
+                            return Err(rt_err("String indexing takes exactly 1 index"));
                         }
                         match &idx_vals[0] {
                             Value::Int(i) => {
@@ -383,9 +430,9 @@ impl Interpreter {
                                 let i = resolve_index(*i, chars.len());
                                 chars.get(i)
                                     .map(|c| Value::Str(c.to_string()))
-                                    .ok_or_else(|| SlopError::Runtime(format!("index {} out of bounds (len {})", i, chars.len())))
+                                    .ok_or_else(|| rt_err(format!("index {} out of bounds (len {})", i, chars.len())))
                             }
-                            other => Err(SlopError::Runtime(format!("cannot index String with {}", other.type_name()))),
+                            other => Err(rt_err(format!("cannot index String with {}", other.type_name()))),
                         }
                     }
                     Value::Grid { cells, width, height } => {
@@ -396,11 +443,11 @@ impl Interpreter {
                                     Value::Int(r) => {
                                         let r = resolve_index(*r, *height);
                                         if r >= *height {
-                                            return Err(SlopError::Runtime(format!("row {} out of bounds (height {})", r, height)));
+                                            return Err(rt_err(format!("row {} out of bounds (height {})", r, height)));
                                         }
                                         Ok(Value::List(cells[r].clone()))
                                     }
-                                    other => Err(SlopError::Runtime(format!("cannot index Grid with {}", other.type_name()))),
+                                    other => Err(rt_err(format!("cannot index Grid with {}", other.type_name()))),
                                 }
                             }
                             2 => {
@@ -410,26 +457,36 @@ impl Interpreter {
                                         let r = resolve_index(*r, *height);
                                         let c = resolve_index(*c, *width);
                                         if r >= *height || c >= *width {
-                                            return Err(SlopError::Runtime(format!("grid index [{}, {}] out of bounds ({}x{})", r, c, width, height)));
+                                            return Err(rt_err(format!("grid index [{}, {}] out of bounds ({}x{})", r, c, width, height)));
                                         }
                                         Ok(cells[r][c].clone())
                                     }
-                                    _ => Err(SlopError::Runtime("Grid multi-index expects (Int, Int)".into())),
+                                    _ => Err(rt_err("Grid multi-index expects (Int, Int)")),
                                 }
                             }
-                            n => Err(SlopError::Runtime(format!("Grid indexing takes 1 or 2 indices, got {}", n))),
+                            n => Err(rt_err(format!("Grid indexing takes 1 or 2 indices, got {}", n))),
                         }
+                    }
+                    Value::Map(entries) => {
+                        if idx_vals.len() != 1 {
+                            return Err(rt_err("Map indexing takes exactly 1 key"));
+                        }
+                        let key = match &idx_vals[0] {
+                            Value::Str(s) => s.clone(),
+                            other => format!("{}", other),
+                        };
+                        Ok(entries.get(&key).cloned().unwrap_or(Value::Nil))
                     }
                     Value::Struct { fields, .. } => {
                         if idx_vals.len() != 1 {
-                            return Err(SlopError::Runtime("Object/Struct indexing takes exactly 1 key".into()));
+                            return Err(rt_err("Object/Struct indexing takes exactly 1 key"));
                         }
                         match &idx_vals[0] {
                             Value::Str(key) => Ok(fields.get(key).cloned().unwrap_or(Value::Nil)),
-                            other => Err(SlopError::Runtime(format!("cannot index Object/Struct with {}", other.type_name()))),
+                            other => Err(rt_err(format!("cannot index Object/Struct with {}", other.type_name()))),
                         }
                     }
-                    _ => Err(SlopError::Runtime(format!(
+                    _ => Err(rt_err(format!(
                         "cannot index {}",
                         obj.type_name(),
                     ))),
@@ -440,7 +497,7 @@ impl Interpreter {
                 let src_val = self.eval(source)?;
                 let src_str = match &src_val {
                     Value::Str(s) => s.clone(),
-                    other => return Err(SlopError::Runtime(format!("grid expects String, got {}", other.type_name()))),
+                    other => return Err(rt_err(format!("grid expects String, got {}", other.type_name()))),
                 };
 
                 let lines: Vec<&str> = src_str.lines().collect();
@@ -450,7 +507,7 @@ impl Interpreter {
                 // Validate all rows have the same width
                 for (i, line) in lines.iter().enumerate() {
                     if line.len() != width {
-                        return Err(SlopError::Runtime(format!(
+                        return Err(rt_err(format!(
                             "grid: row {} has {} chars, expected {}", i, line.len(), width
                         )));
                     }
@@ -477,7 +534,7 @@ impl Interpreter {
                             }
                         }
                         if !matched {
-                            return Err(SlopError::Runtime(format!("grid: unmapped character '{}'", ch)));
+                            return Err(rt_err(format!("grid: unmapped character '{}'", ch)));
                         }
                     }
                     cells.push(row);
@@ -489,11 +546,11 @@ impl Interpreter {
             Expr::SliceAccess { object, start, end, .. } => {
                 let obj = self.eval(object)?;
                 let s = match start {
-                    Some(e) => { let v = self.eval(e)?; match v { Value::Int(i) => Some(i), _ => return Err(SlopError::Runtime("slice index must be Int".into())) } }
+                    Some(e) => { let v = self.eval(e)?; match v { Value::Int(i) => Some(i), _ => return Err(rt_err("slice index must be Int")) } }
                     None => None,
                 };
                 let e = match end {
-                    Some(e) => { let v = self.eval(e)?; match v { Value::Int(i) => Some(i), _ => return Err(SlopError::Runtime("slice index must be Int".into())) } }
+                    Some(e) => { let v = self.eval(e)?; match v { Value::Int(i) => Some(i), _ => return Err(rt_err("slice index must be Int")) } }
                     None => None,
                 };
                 match obj {
@@ -506,12 +563,51 @@ impl Interpreter {
                         let (start, end) = resolve_slice_bounds(s, e, chars.len());
                         Ok(Value::Str(chars[start..end].iter().collect()))
                     }
-                    other => Err(SlopError::Runtime(format!("cannot slice {}", other.type_name()))),
+                    other => Err(rt_err(format!("cannot slice {}", other.type_name()))),
                 }
             }
 
+            Expr::Cond { arms, .. } => {
+                for (cond, body) in arms {
+                    let val = self.eval(cond)?;
+                    if val.is_truthy() {
+                        return self.eval(body);
+                    }
+                }
+                Err(rt_err("no match arm matched"))
+            }
+
+            Expr::Return(value, _) => {
+                let val = self.eval(value)?;
+                Err(Signal::Return(val))
+            }
+
             Expr::Placeholder(_) => {
-                Err(SlopError::Runtime("unexpected '?' outside of implicit lambda context".into()))
+                Err(rt_err("unexpected '?' outside of implicit lambda context"))
+            }
+
+            Expr::Range { start, end, inclusive, .. } => {
+                let start_val = match self.eval(start)? {
+                    Value::Int(n) => n,
+                    other => return Err(rt_err(format!("range start must be Int, got {}", other.type_name()))),
+                };
+                match end {
+                    Some(end_expr) => {
+                        let end_val = match self.eval(end_expr)? {
+                            Value::Int(n) => n,
+                            other => return Err(rt_err(format!("range end must be Int, got {}", other.type_name()))),
+                        };
+                        let items: Vec<Value> = if *inclusive {
+                            (start_val..=end_val).map(Value::Int).collect()
+                        } else {
+                            (start_val..end_val).map(Value::Int).collect()
+                        };
+                        Ok(Value::List(items))
+                    }
+                    None => {
+                        Err(rt_err("cannot materialize infinite range; use take to limit it"))
+                    }
+                }
             }
 
             Expr::StringInterp(parts, _) => {
@@ -541,12 +637,12 @@ impl Interpreter {
                         return result;
                     }
                 }
-                Err(SlopError::Runtime("no match arm matched".to_string()))
+                Err(rt_err("no match arm matched"))
             }
         }
     }
 
-    fn match_pattern(&self, pattern: &Pattern, value: &Value) -> Result<Option<Vec<(String, Value)>>, SlopError> {
+    fn match_pattern(&self, pattern: &Pattern, value: &Value) -> Result<Option<Vec<(String, Value)>>, Signal> {
         match pattern {
             Pattern::Wildcard(_) => Ok(Some(Vec::new())),
 
@@ -595,9 +691,24 @@ impl Interpreter {
         }
     }
 
-    fn call_function(&mut self, func: &Value, args: Vec<Value>) -> Result<Value, SlopError> {
+    fn call_function(&mut self, func: &Value, args: Vec<Value>) -> Result<Value, Signal> {
         match func {
             Value::BuiltinFn { name, func } => {
+                // When input_data is set, intercept `input` calls
+                if name == "input" {
+                    if let Some(data) = &self.input_data {
+                        return Ok(Value::Str(data.clone()));
+                    }
+                    // Resolve path relative to script directory
+                    if let Some(dir) = &self.script_dir {
+                        if let Some(Value::Str(path)) = args.first() {
+                            let full_path = dir.join(path);
+                            return std::fs::read_to_string(&full_path)
+                                .map(Value::Str)
+                                .map_err(|e| rt_err(format!("input: cannot read '{}': {}", full_path.display(), e)));
+                        }
+                    }
+                }
                 match func(&args) {
                     Ok(result) => {
                         if name == "print" {
@@ -608,23 +719,15 @@ impl Interpreter {
                         }
                         Ok(result)
                     }
-                    Err(msg) if msg.starts_with("__needs_interp__:") => {
-                        // Callback-based builtin — handle here with interpreter access
-                        let builtin_name = msg.split(':').nth(1).unwrap_or("");
-                        self.eval_callback_builtin(builtin_name, args)
-                    }
-                    Err(msg) if msg.starts_with("__needs_print__:") => {
-                        let text = msg["__needs_print__:".len()..].to_string();
-                        println!("{}", text);
-                        self.output.push(text);
-                        Ok(Value::Nil)
-                    }
-                    Err(msg) => Err(SlopError::Runtime(msg)),
+                    Err(msg) => Err(rt_err(msg)),
                 }
+            }
+            Value::CallbackBuiltin { name } => {
+                self.eval_callback_builtin(name, args)
             }
             Value::Fn { params, body, closure } => {
                 if args.len() != params.len() {
-                    return Err(SlopError::Runtime(format!(
+                    return Err(rt_err(format!(
                         "expected {} arguments, got {}", params.len(), args.len()
                     )));
                 }
@@ -632,27 +735,22 @@ impl Interpreter {
                 for (param, arg) in params.iter().zip(args) {
                     self.env.define(param.clone(), arg, false);
                 }
-                let result = self.eval(body);
+                let result = match self.eval(body) {
+                    Err(Signal::Return(val)) => Ok(val),
+                    other => other,
+                };
                 self.env = saved_env;
                 result
             }
-            other => Err(SlopError::Runtime(format!("cannot call {}", other.type_name()))),
+            other => Err(rt_err(format!("cannot call {}", other.type_name()))),
         }
     }
 
-    fn as_list(val: &Value) -> Option<Vec<Value>> {
-        match val {
-            Value::List(l) => Some(l.clone()),
-            Value::Str(s) => Some(s.chars().map(|c| Value::Str(c.to_string())).collect()),
-            _ => None,
-        }
-    }
-
-    fn eval_callback_builtin(&mut self, name: &str, args: Vec<Value>) -> Result<Value, SlopError> {
+    fn eval_callback_builtin(&mut self, name: &str, args: Vec<Value>) -> Result<Value, Signal> {
         match name {
             "map" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("map expects (List, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("map expects List or String as first arg".into()))?;
+                if args.len() != 2 { return Err(rt_err("map expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("map expects List or String as first arg"))?;
                 let func = &args[1];
                 let mut result = Vec::new();
                 for item in &list {
@@ -661,20 +759,20 @@ impl Interpreter {
                 Ok(Value::List(result))
             }
             "where" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("where expects (List, Fn)".into())); }
+                if args.len() != 2 { return Err(rt_err("where expects (List, Fn)")); }
                 let is_str = matches!(&args[0], Value::Str(_));
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("where expects List or String".into()))?;
+                let list = args[0].as_list().ok_or_else(|| rt_err("where expects List or String"))?;
                 let func = &args[1];
                 let mut result = Vec::new();
                 for item in &list {
                     let val = self.call_function(func, vec![item.clone()])?;
                     if val.is_truthy() { result.push(item.clone()); }
                 }
-                if is_str { Ok(try_rejoin_values(&result)) } else { Ok(Value::List(result)) }
+                if is_str { Ok(Value::rejoin_chars(&result)) } else { Ok(Value::List(result)) }
             }
             "flat_map" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("flat_map expects (List, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("flat_map expects List or String".into()))?;
+                if args.len() != 2 { return Err(rt_err("flat_map expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("flat_map expects List or String"))?;
                 let func = &args[1];
                 let mut result = Vec::new();
                 for item in &list {
@@ -687,8 +785,8 @@ impl Interpreter {
                 Ok(Value::List(result))
             }
             "find" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("find expects (List, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("find expects List or String".into()))?;
+                if args.len() != 2 { return Err(rt_err("find expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("find expects List or String"))?;
                 let func = &args[1];
                 for item in &list {
                     if self.call_function(func, vec![item.clone()])?.is_truthy() {
@@ -698,8 +796,8 @@ impl Interpreter {
                 Ok(Value::Nil)
             }
             "any" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("any expects (List, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("any expects List or String".into()))?;
+                if args.len() != 2 { return Err(rt_err("any expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("any expects List or String"))?;
                 let func = &args[1];
                 for item in &list {
                     if self.call_function(func, vec![item.clone()])?.is_truthy() {
@@ -709,8 +807,8 @@ impl Interpreter {
                 Ok(Value::Bool(false))
             }
             "all" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("all expects (List, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("all expects List or String".into()))?;
+                if args.len() != 2 { return Err(rt_err("all expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("all expects List or String"))?;
                 let func = &args[1];
                 for item in &list {
                     if !self.call_function(func, vec![item.clone()])?.is_truthy() {
@@ -720,8 +818,8 @@ impl Interpreter {
                 Ok(Value::Bool(true))
             }
             "fold" => {
-                if args.len() != 3 { return Err(SlopError::Runtime("fold expects (List, init, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("fold expects List or String".into()))?;
+                if args.len() != 3 { return Err(rt_err("fold expects (List, init, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("fold expects List or String"))?;
                 let mut acc = args[1].clone();
                 let func = &args[2];
                 for item in &list {
@@ -729,11 +827,22 @@ impl Interpreter {
                 }
                 Ok(acc)
             }
-            "min_by" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("min_by expects (List, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("min_by expects List or String".into()))?;
+            "reduce" => {
+                if args.len() != 2 { return Err(rt_err("reduce expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("reduce expects List or String"))?;
+                if list.is_empty() { return Err(rt_err("reduce: empty list")); }
                 let func = &args[1];
-                if list.is_empty() { return Err(SlopError::Runtime("min_by: empty list".into())); }
+                let mut acc = list[0].clone();
+                for item in &list[1..] {
+                    acc = self.call_function(func, vec![acc, item.clone()])?;
+                }
+                Ok(acc)
+            }
+            "min_by" => {
+                if args.len() != 2 { return Err(rt_err("min_by expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("min_by expects List or String"))?;
+                let func = &args[1];
+                if list.is_empty() { return Err(rt_err("min_by: empty list")); }
                 let mut best = list[0].clone();
                 let mut best_key = self.call_function(func, vec![best.clone()])?;
                 for item in &list[1..] {
@@ -746,10 +855,10 @@ impl Interpreter {
                 Ok(best)
             }
             "max_by" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("max_by expects (List, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("max_by expects List or String".into()))?;
+                if args.len() != 2 { return Err(rt_err("max_by expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("max_by expects List or String"))?;
                 let func = &args[1];
-                if list.is_empty() { return Err(SlopError::Runtime("max_by: empty list".into())); }
+                if list.is_empty() { return Err(rt_err("max_by: empty list")); }
                 let mut best = list[0].clone();
                 let mut best_key = self.call_function(func, vec![best.clone()])?;
                 for item in &list[1..] {
@@ -762,9 +871,9 @@ impl Interpreter {
                 Ok(best)
             }
             "order_by" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("order_by expects (List, Fn)".into())); }
+                if args.len() != 2 { return Err(rt_err("order_by expects (List, Fn)")); }
                 let is_str = matches!(&args[0], Value::Str(_));
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("order_by expects List or String".into()))?;
+                let list = args[0].as_list().ok_or_else(|| rt_err("order_by expects List or String"))?;
                 let func = &args[1];
                 let mut keyed: Vec<(Value, Value)> = Vec::new();
                 for item in &list {
@@ -773,11 +882,11 @@ impl Interpreter {
                 }
                 keyed.sort_by(|(a, _), (b, _)| cmp_values(a, b));
                 let result: Vec<Value> = keyed.into_iter().map(|(_, v)| v).collect();
-                if is_str { Ok(try_rejoin_values(&result)) } else { Ok(Value::List(result)) }
+                if is_str { Ok(Value::rejoin_chars(&result)) } else { Ok(Value::List(result)) }
             }
             "group_by" => {
-                if args.len() != 2 { return Err(SlopError::Runtime("group_by expects (List, Fn)".into())); }
-                let list = Self::as_list(&args[0]).ok_or_else(|| SlopError::Runtime("group_by expects List or String".into()))?;
+                if args.len() != 2 { return Err(rt_err("group_by expects (List, Fn)")); }
+                let list = args[0].as_list().ok_or_else(|| rt_err("group_by expects List or String"))?;
                 let func = &args[1];
                 let mut key_order: Vec<Value> = Vec::new();
                 let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
@@ -798,15 +907,15 @@ impl Interpreter {
             }
             "bfs" => {
                 // args: [config_struct] with fields: start, goal, neighbors
-                if args.len() != 1 { return Err(SlopError::Runtime("bfs expects a config struct".into())); }
+                if args.len() != 1 { return Err(rt_err("bfs expects a config struct")); }
                 let config = match &args[0] {
                     Value::Struct { fields, .. } => fields,
-                    _ => return Err(SlopError::Runtime("bfs expects a struct with start, goal, neighbors".into())),
+                    _ => return Err(rt_err("bfs expects a struct with start, goal, neighbors")),
                 };
 
-                let start = config.get("start").ok_or_else(|| SlopError::Runtime("bfs: missing 'start' field".into()))?.clone();
-                let goal = config.get("goal").ok_or_else(|| SlopError::Runtime("bfs: missing 'goal' field".into()))?.clone();
-                let neighbors_fn = config.get("neighbors").ok_or_else(|| SlopError::Runtime("bfs: missing 'neighbors' field".into()))?.clone();
+                let start = config.get("start").ok_or_else(|| rt_err("bfs: missing 'start' field"))?.clone();
+                let goal = config.get("goal").ok_or_else(|| rt_err("bfs: missing 'goal' field"))?.clone();
+                let neighbors_fn = config.get("neighbors").ok_or_else(|| rt_err("bfs: missing 'neighbors' field"))?.clone();
 
                 // Goal can be a value (equality check) or a function (predicate)
                 let goal_is_fn = matches!(&goal, Value::Fn { .. } | Value::BuiltinFn { .. });
@@ -836,7 +945,7 @@ impl Interpreter {
                     let nbrs = self.call_function(&neighbors_fn, vec![current])?;
                     let nbr_list = match nbrs {
                         Value::List(l) => l,
-                        _ => return Err(SlopError::Runtime("bfs: neighbors function must return a List".into())),
+                        _ => return Err(rt_err("bfs: neighbors function must return a List")),
                     };
 
                     for nbr in nbr_list {
@@ -854,29 +963,29 @@ impl Interpreter {
             }
             "flood_fill" => {
                 // args: [config_struct] with fields: grid, start, walkable
-                if args.len() != 1 { return Err(SlopError::Runtime("flood_fill expects a config struct".into())); }
+                if args.len() != 1 { return Err(rt_err("flood_fill expects a config struct")); }
                 let config = match &args[0] {
                     Value::Struct { fields, .. } => fields,
-                    _ => return Err(SlopError::Runtime("flood_fill expects a struct with grid, start, walkable".into())),
+                    _ => return Err(rt_err("flood_fill expects a struct with grid, start, walkable")),
                 };
 
-                let grid = config.get("grid").ok_or_else(|| SlopError::Runtime("flood_fill: missing 'grid' field".into()))?.clone();
-                let start = config.get("start").ok_or_else(|| SlopError::Runtime("flood_fill: missing 'start' field".into()))?.clone();
-                let walkable_fn = config.get("walkable").ok_or_else(|| SlopError::Runtime("flood_fill: missing 'walkable' field".into()))?.clone();
+                let grid = config.get("grid").ok_or_else(|| rt_err("flood_fill: missing 'grid' field"))?.clone();
+                let start = config.get("start").ok_or_else(|| rt_err("flood_fill: missing 'start' field"))?.clone();
+                let walkable_fn = config.get("walkable").ok_or_else(|| rt_err("flood_fill: missing 'walkable' field"))?.clone();
 
                 let (cells, width, height) = match &grid {
                     Value::Grid { cells, width, height } => (cells, *width, *height),
-                    _ => return Err(SlopError::Runtime("flood_fill: 'grid' must be a Grid".into())),
+                    _ => return Err(rt_err("flood_fill: 'grid' must be a Grid")),
                 };
 
                 let (start_r, start_c) = match &start {
                     Value::List(v) if v.len() == 2 => {
                         match (&v[0], &v[1]) {
                             (Value::Int(r), Value::Int(c)) => (*r, *c),
-                            _ => return Err(SlopError::Runtime("flood_fill: start must be [row, col]".into())),
+                            _ => return Err(rt_err("flood_fill: start must be [row, col]")),
                         }
                     }
-                    _ => return Err(SlopError::Runtime("flood_fill: start must be [row, col]".into())),
+                    _ => return Err(rt_err("flood_fill: start must be [row, col]")),
                 };
 
                 use std::collections::{VecDeque, HashSet};
@@ -915,11 +1024,23 @@ impl Interpreter {
 
                 Ok(Value::List(result))
             }
-            _ => Err(SlopError::Runtime(format!("unknown callback builtin '{}'", name))),
+            "part" => {
+                if args.len() != 2 { return Err(rt_err("part expects (Int, value)")); }
+                match &args[0] {
+                    Value::Int(n) => {
+                        let text = format!("Part {}: {}", n, args[1]);
+                        println!("{}", text);
+                        self.output.push(text);
+                        Ok(Value::Nil)
+                    }
+                    other => Err(rt_err(format!("part expects Int as first argument, got {}", other.type_name()))),
+                }
+            }
+            _ => Err(rt_err(format!("unknown callback builtin '{}'", name))),
         }
     }
 
-    fn bind_pattern(&mut self, pattern: &BindingPattern, value: &Value) -> Result<(), SlopError> {
+    fn bind_pattern(&mut self, pattern: &BindingPattern, value: &Value) -> Result<(), Signal> {
         match pattern {
             BindingPattern::Name(name) => {
                 self.env.define(name.clone(), value.clone(), false);
@@ -928,7 +1049,7 @@ impl Interpreter {
                 match value {
                     Value::List(items) => {
                         if items.len() != patterns.len() {
-                            return Err(SlopError::Runtime(format!(
+                            return Err(rt_err(format!(
                                 "destructuring: expected {} elements, got {}",
                                 patterns.len(), items.len()
                             )));
@@ -937,7 +1058,7 @@ impl Interpreter {
                             self.bind_pattern(pat, val)?;
                         }
                     }
-                    other => return Err(SlopError::Runtime(format!(
+                    other => return Err(rt_err(format!(
                         "cannot destructure {} as list", other.type_name()
                     ))),
                 }
@@ -948,13 +1069,13 @@ impl Interpreter {
                         for field in fields {
                             match map.get(field) {
                                 Some(val) => self.env.define(field.clone(), val.clone(), false),
-                                None => return Err(SlopError::Runtime(format!(
+                                None => return Err(rt_err(format!(
                                     "destructuring: no field '{}' in map/struct", field
                                 ))),
                             }
                         }
                     }
-                    other => return Err(SlopError::Runtime(format!(
+                    other => return Err(rt_err(format!(
                         "cannot destructure {} as map/struct", other.type_name()
                     ))),
                 }
@@ -975,27 +1096,27 @@ impl Interpreter {
         }
     }
 
-    fn eval_block_inner(&mut self, exprs: &[Expr]) -> Result<Value, SlopError> {
+    fn eval_block_inner(&mut self, exprs: &[Expr]) -> Result<Value, Signal> {
         let mut result = Value::Nil;
         for expr in exprs { result = self.eval(expr)?; }
         Ok(result)
     }
 
-    fn eval_binary_op(&self, op: &BinOp, left: &Value, right: &Value) -> Result<Value, SlopError> {
+    fn eval_binary_op(&self, op: &BinOp, left: &Value, right: &Value) -> Result<Value, Signal> {
         match (left, right) {
             (Value::Int(a), Value::Int(b)) => match op {
                 BinOp::Add => Ok(Value::Int(a + b)),
                 BinOp::Sub => Ok(Value::Int(a - b)),
                 BinOp::Mul => Ok(Value::Int(a * b)),
-                BinOp::Div => { if *b == 0 { return Err(SlopError::Runtime("division by zero".into())); } Ok(Value::Int(a / b)) }
-                BinOp::Mod => { if *b == 0 { return Err(SlopError::Runtime("modulo by zero".into())); } Ok(Value::Int(a % b)) }
+                BinOp::Div => { if *b == 0 { return Err(rt_err("division by zero")); } Ok(Value::Int(a / b)) }
+                BinOp::Mod => { if *b == 0 { return Err(rt_err("modulo by zero")); } Ok(Value::Int(a % b)) }
                 BinOp::Eq => Ok(Value::Bool(a == b)),
                 BinOp::NotEq => Ok(Value::Bool(a != b)),
                 BinOp::Lt => Ok(Value::Bool(a < b)),
                 BinOp::Gt => Ok(Value::Bool(a > b)),
                 BinOp::LtEq => Ok(Value::Bool(a <= b)),
                 BinOp::GtEq => Ok(Value::Bool(a >= b)),
-                _ => Err(SlopError::Runtime(format!("invalid op {:?} for Int", op))),
+                _ => Err(rt_err(format!("invalid op {:?} for Int", op))),
             },
             (Value::Float(a), Value::Float(b)) => self.eval_float_op(op, *a, *b),
             (Value::Int(a), Value::Float(b)) => self.eval_float_op(op, *a as f64, *b),
@@ -1004,12 +1125,12 @@ impl Interpreter {
                 BinOp::Add => Ok(Value::Str(format!("{}{}", a, b))),
                 BinOp::Eq => Ok(Value::Bool(a == b)),
                 BinOp::NotEq => Ok(Value::Bool(a != b)),
-                _ => Err(SlopError::Runtime(format!("invalid op {:?} for String", op))),
+                _ => Err(rt_err(format!("invalid op {:?} for String", op))),
             },
             (Value::Bool(a), Value::Bool(b)) => match op {
                 BinOp::Eq => Ok(Value::Bool(a == b)),
                 BinOp::NotEq => Ok(Value::Bool(a != b)),
-                _ => Err(SlopError::Runtime(format!("invalid op {:?} for Bool", op))),
+                _ => Err(rt_err(format!("invalid op {:?} for Bool", op))),
             },
 
             // List operations
@@ -1040,7 +1161,7 @@ impl Interpreter {
                 }
                 BinOp::Eq => Ok(Value::Bool(a == b)),
                 BinOp::NotEq => Ok(Value::Bool(a != b)),
-                _ => Err(SlopError::Runtime(format!("invalid op {:?} for List", op))),
+                _ => Err(rt_err(format!("invalid op {:?} for List", op))),
             },
 
             // Set operations
@@ -1050,7 +1171,7 @@ impl Interpreter {
                 BinOp::Xor => Ok(Value::Set(a.symmetric_difference(b).cloned().collect())),
                 BinOp::Eq => Ok(Value::Bool(a == b)),
                 BinOp::NotEq => Ok(Value::Bool(a != b)),
-                _ => Err(SlopError::Runtime(format!("invalid op {:?} for Set", op))),
+                _ => Err(rt_err(format!("invalid op {:?} for Set", op))),
             },
 
             // List * Int: repeat
@@ -1059,14 +1180,14 @@ impl Interpreter {
                     let n = *n as usize;
                     Ok(Value::List(a.iter().cycle().take(a.len() * n).cloned().collect()))
                 }
-                _ => Err(SlopError::Runtime(format!("invalid op {:?} for List * Int", op))),
+                _ => Err(rt_err(format!("invalid op {:?} for List * Int", op))),
             },
 
-            _ => Err(SlopError::Runtime(format!("cannot apply {:?} to {} and {}", op, left.type_name(), right.type_name()))),
+            _ => Err(rt_err(format!("cannot apply {:?} to {} and {}", op, left.type_name(), right.type_name()))),
         }
     }
 
-    fn eval_float_op(&self, op: &BinOp, a: f64, b: f64) -> Result<Value, SlopError> {
+    fn eval_float_op(&self, op: &BinOp, a: f64, b: f64) -> Result<Value, Signal> {
         match op {
             BinOp::Add => Ok(Value::Float(a + b)),
             BinOp::Sub => Ok(Value::Float(a - b)),
@@ -1079,29 +1200,18 @@ impl Interpreter {
             BinOp::Gt => Ok(Value::Bool(a > b)),
             BinOp::LtEq => Ok(Value::Bool(a <= b)),
             BinOp::GtEq => Ok(Value::Bool(a >= b)),
-            _ => Err(SlopError::Runtime(format!("invalid op {:?} for Float", op))),
+            _ => Err(rt_err(format!("invalid op {:?} for Float", op))),
         }
     }
 
-    fn eval_unary_op(&self, op: &UnaryOp, val: &Value) -> Result<Value, SlopError> {
+    fn eval_unary_op(&self, op: &UnaryOp, val: &Value) -> Result<Value, Signal> {
         match (op, val) {
             (UnaryOp::Neg, Value::Int(n)) => Ok(Value::Int(-n)),
             (UnaryOp::Neg, Value::Float(n)) => Ok(Value::Float(-n)),
             (UnaryOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
-            _ => Err(SlopError::Runtime(format!("cannot apply {:?} to {}", op, val.type_name()))),
+            _ => Err(rt_err(format!("cannot apply {:?} to {}", op, val.type_name()))),
         }
     }
-}
-
-fn try_rejoin_values(items: &[Value]) -> Value {
-    let mut s = String::new();
-    for item in items {
-        match item {
-            Value::Str(c) if c.len() == 1 => s.push_str(c),
-            _ => return Value::List(items.to_vec()),
-        }
-    }
-    Value::Str(s)
 }
 
 fn resolve_index(i: i64, len: usize) -> usize {

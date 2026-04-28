@@ -19,6 +19,7 @@ pub enum TokenKind {
     StringLit(String),
     True,
     False,
+    Nil,
 
     // Identifiers
     Ident(String),
@@ -40,6 +41,8 @@ pub enum TokenKind {
     Enum,
     Grid,
     Return,
+    While,
+    Continue,
 
     // Operators
     Plus,
@@ -54,9 +57,10 @@ pub enum TokenKind {
     Gt,
     LtEq,
     GtEq,
-    And,
-    Or,
-    Bang,
+    And,    // and keyword
+    Or,     // or keyword
+    Not,    // not keyword
+    Bang,   // ! (alias for not)
     Pipe,
     Ampersand,  // & (single, for set intersection)
     Caret,      // ^ (for set xor)

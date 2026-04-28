@@ -106,22 +106,12 @@ impl Lexer {
                 '/' => { tokens.push(self.make_token(TokenKind::Slash, self.pos, self.pos + 1)); self.pos += 1; }
                 '%' => { tokens.push(self.make_token(TokenKind::Percent, self.pos, self.pos + 1)); self.pos += 1; }
                 '|' => {
-                    if self.peek(1) == Some('|') {
-                        tokens.push(self.make_token(TokenKind::Or, self.pos, self.pos + 2));
-                        self.pos += 2;
-                    } else {
-                        tokens.push(self.make_token(TokenKind::Pipe, self.pos, self.pos + 1));
-                        self.pos += 1;
-                    }
+                    tokens.push(self.make_token(TokenKind::Pipe, self.pos, self.pos + 1));
+                    self.pos += 1;
                 }
                 '&' => {
-                    if self.peek(1) == Some('&') {
-                        tokens.push(self.make_token(TokenKind::And, self.pos, self.pos + 2));
-                        self.pos += 2;
-                    } else {
-                        tokens.push(self.make_token(TokenKind::Ampersand, self.pos, self.pos + 1));
-                        self.pos += 1;
-                    }
+                    tokens.push(self.make_token(TokenKind::Ampersand, self.pos, self.pos + 1));
+                    self.pos += 1;
                 }
                 '^' => { tokens.push(self.make_token(TokenKind::Caret, self.pos, self.pos + 1)); self.pos += 1; }
                 '=' => {
@@ -472,8 +462,14 @@ impl Lexer {
             "enum" => TokenKind::Enum,
             "grid" => TokenKind::Grid,
             "return" => TokenKind::Return,
+            "while" => TokenKind::While,
+            "continue" => TokenKind::Continue,
+            "and" => TokenKind::And,
+            "or" => TokenKind::Or,
+            "not" => TokenKind::Not,
             "true" => TokenKind::True,
             "false" => TokenKind::False,
+            "nil" => TokenKind::Nil,
             _ => TokenKind::Ident(text),
         };
 
@@ -540,7 +536,7 @@ mod tests {
 
     #[test]
     fn test_pipe_vs_or() {
-        assert_eq!(lex("| ||"), vec![TokenKind::Pipe, TokenKind::Or]);
+        assert_eq!(lex("| or"), vec![TokenKind::Pipe, TokenKind::Or]);
     }
 
     #[test]

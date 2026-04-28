@@ -127,6 +127,14 @@ pub enum Expr {
     },
 
     Break(Option<Box<Expr>>, Span),
+    Continue(Span),
+    Return(Box<Expr>, Span),
+
+    While {
+        cond: Box<Expr>,
+        body: Box<Expr>,
+        span: Span,
+    },
 
     Fn {
         params: Vec<String>,
@@ -206,6 +214,12 @@ pub enum Expr {
         span: Span,
     },
 
+    // Cond expression (match without scrutinee)
+    Cond {
+        arms: Vec<(Expr, Expr)>, // (condition, body)
+        span: Span,
+    },
+
     Print(Box<Expr>, Span),
 
     // Placeholder for implicit lambda: ? becomes __q__ after wrapping
@@ -215,6 +229,14 @@ pub enum Expr {
     GridLit {
         source: Box<Expr>,
         mappings: Vec<(Pattern, Expr)>, // char pattern => value
+        span: Span,
+    },
+
+    // Range: 1..10, 1..=10, 1..
+    Range {
+        start: Box<Expr>,
+        end: Option<Box<Expr>>,
+        inclusive: bool,
         span: Span,
     },
 
@@ -240,7 +262,7 @@ impl Expr {
             Expr::IntLit(_, s) | Expr::FloatLit(_, s) | Expr::StringLit(_, s)
             | Expr::BoolLit(_, s) | Expr::Ident(_, s) | Expr::Block(_, s)
             | Expr::ListLit(_, s) | Expr::SetLit(_, s) | Expr::MapLit(_, s)
-            | Expr::Print(_, s) | Expr::Break(_, s)
+            | Expr::Print(_, s) | Expr::Break(_, s) | Expr::Continue(s) | Expr::Return(_, s)
             | Expr::StringInterp(_, s) | Expr::Placeholder(s) => *s,
             Expr::BinaryOp { span, .. } | Expr::UnaryOp { span, .. }
             | Expr::Let { span, .. } | Expr::LetDestructure { span, .. }
@@ -248,12 +270,14 @@ impl Expr {
             | Expr::IndexAssign { span, .. }
             | Expr::If { span, .. } | Expr::For { span, .. }
             | Expr::ForDestructure { span, .. }
-            | Expr::Loop { span, .. } | Expr::Fn { span, .. }
+            | Expr::Loop { span, .. } | Expr::While { span, .. } | Expr::Fn { span, .. }
             | Expr::Call { span, .. } | Expr::StructLit { span, .. }
             | Expr::StructDef { span, .. } | Expr::EnumDef { span, .. }
             | Expr::EnumVariantLit { span, .. } | Expr::FieldAccess { span, .. }
             | Expr::IndexAccess { span, .. } | Expr::SliceAccess { span, .. }
             | Expr::Match { span, .. }
+            | Expr::Cond { span, .. }
+            | Expr::Range { span, .. }
             | Expr::GridLit { span, .. } => *span,
         }
     }

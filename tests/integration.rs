@@ -82,7 +82,7 @@ fn phase2_comparison_operators() {
     assert_eq!(run("print(1 != 2)"), vec!["true"]);
 }
 
-#[test] fn phase2_logical_operators() { assert_eq!(run("print(true && false)"), vec!["false"]); assert_eq!(run("print(true || false)"), vec!["true"]); }
+#[test] fn phase2_logical_operators() { assert_eq!(run("print(true and false)"), vec!["false"]); assert_eq!(run("print(true or false)"), vec!["true"]); }
 #[test] fn phase2_string_concatenation() { assert_eq!(run("print(\"hello\" + \" \" + \"world\")"), vec!["hello world"]); }
 #[test] fn phase2_float_arithmetic() { assert_eq!(run("print(1.5 + 2.5)"), vec!["4"]); assert_eq!(run("print(1 + 0.5)"), vec!["1.5"]); }
 #[test] fn phase2_let_binding() { assert_eq!(run("let x = 42\nprint(x)"), vec!["42"]); }
@@ -844,7 +844,7 @@ fn bfs_function_goal() {
 #[test]
 fn bfs_grid_pathfinding() {
     assert_eq!(
-        run("let g = grid \"...\\n.#.\\n...\"\n\t\".\" => true\n\t\"#\" => false\nlet get_neighbors = pos ->\n\tlet [r, c] = pos\n\tneighbors4 r c | where n -> n[0] >= 0 && n[1] >= 0 && n[0] < (g | height) && n[1] < (g | width) && g[n[0], n[1]]\nlet path = bfs({ start: [0, 0], goal: [2, 2], neighbors: get_neighbors })\npath | len | print"),
+        run("let g = grid \"...\\n.#.\\n...\"\n\t\".\" => true\n\t\"#\" => false\nlet get_neighbors = pos ->\n\tlet [r, c] = pos\n\tneighbors4 r c | where n -> n[0] >= 0 and n[1] >= 0 and n[0] < (g | height) and n[1] < (g | width) and g[n[0], n[1]]\nlet path = bfs({ start: [0, 0], goal: [2, 2], neighbors: get_neighbors })\npath | len | print"),
         vec!["5"],
     );
 }
@@ -898,5 +898,241 @@ multi
 line
 '''"),
         vec!["hello", "it's fine", "hi world", "multi\nline"],
+    );
+}
+
+#[test]
+fn choose_and_permute() {
+    assert_eq!(
+        run("[1, 2, 3] | choose 2 | print"),
+        vec!["[[1, 2], [1, 3], [2, 3]]"],
+    );
+    assert_eq!(
+        run("[1, 2, 3] | choose 1 | print"),
+        vec!["[[1], [2], [3]]"],
+    );
+    assert_eq!(
+        run("[1, 2, 3] | choose 3 | print"),
+        vec!["[[1, 2, 3]]"],
+    );
+    assert_eq!(
+        run("[1, 2, 3] | choose 4 | print"),
+        vec!["[]"],
+    );
+    assert_eq!(
+        run("[1, 2, 3] | permute 2 | print"),
+        vec!["[[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]]"],
+    );
+    assert_eq!(
+        run("[1, 2] | permute 2 | print"),
+        vec!["[[1, 2], [2, 1]]"],
+    );
+    assert_eq!(
+        run("[1, 2, 3] | permute 4 | print"),
+        vec!["[]"],
+    );
+}
+
+#[test]
+fn range_syntax() {
+    assert_eq!(run("1..5 | print"), vec!["[1, 2, 3, 4]"]);
+    assert_eq!(run("1..=5 | print"), vec!["[1, 2, 3, 4, 5]"]);
+    assert_eq!(run("0..3 | print"), vec!["[0, 1, 2]"]);
+    assert_eq!(run("for x in 1..4\n\tprint x"), vec!["1", "2", "3"]);
+}
+
+#[test]
+fn flatten_builtin() {
+    assert_eq!(run("[[1, 2], [3, 4], [5]] | flatten | print"), vec!["[1, 2, 3, 4, 5]"]);
+    assert_eq!(run("[[1], 2, [3, 4]] | flatten | print"), vec!["[1, 2, 3, 4]"]);
+}
+
+#[test]
+fn join_builtin() {
+    assert_eq!(run("[1, 2, 3] | join \",\" | print"), vec!["1,2,3"]);
+    assert_eq!(run("[\"a\", \"b\", \"c\"] | join \" \" | print"), vec!["a b c"]);
+}
+
+#[test]
+fn pow_and_sign() {
+    assert_eq!(run("pow 2 3 | print"), vec!["8"]);
+    assert_eq!(run("pow 2 10 | print"), vec!["1024"]);
+    assert_eq!(run("sign 5 | print"), vec!["1"]);
+    assert_eq!(run("sign(-3) | print"), vec!["-1"]);
+    assert_eq!(run("sign 0 | print"), vec!["0"]);
+}
+
+#[test]
+fn chunks_and_windows() {
+    assert_eq!(run("[1, 2, 3, 4, 5] | chunks 2 | print"), vec!["[[1, 2], [3, 4], [5]]"]);
+    assert_eq!(run("[1, 2, 3, 4] | chunks 2 | print"), vec!["[[1, 2], [3, 4]]"]);
+    assert_eq!(run("[1, 2, 3, 4] | windows 2 | print"), vec!["[[1, 2], [2, 3], [3, 4]]"]);
+    assert_eq!(run("[1, 2, 3, 4] | windows 3 | print"), vec!["[[1, 2, 3], [2, 3, 4]]"]);
+}
+
+#[test]
+fn transpose_builtin() {
+    assert_eq!(run("[[1, 2, 3], [4, 5, 6]] | transpose | print"), vec!["[[1, 4], [2, 5], [3, 6]]"]);
+    assert_eq!(run("[[1, 2], [3, 4], [5, 6]] | transpose | print"), vec!["[[1, 3, 5], [2, 4, 6]]"]);
+}
+
+#[test]
+fn frequencies_builtin() {
+    assert_eq!(
+        run("[\"a\", \"b\", \"a\", \"c\", \"b\", \"a\"] | frequencies | print"),
+        vec!["{a: 3, b: 2, c: 1}"],
+    );
+}
+
+#[test]
+fn repeat_builtin() {
+    assert_eq!(run("[1, 2] | repeat 3 | print"), vec!["[1, 2, 1, 2, 1, 2]"]);
+    assert_eq!(run("\"ab\" | repeat 3 | print"), vec!["ababab"]);
+}
+
+#[test]
+fn min_max_multi_arg() {
+    assert_eq!(run("min 3 5 | print"), vec!["3"]);
+    assert_eq!(run("max 3 5 | print"), vec!["5"]);
+    assert_eq!(run("min(1, 2, 3) | print"), vec!["1"]);
+    assert_eq!(run("[4, 2, 7] | min | print"), vec!["2"]);
+    assert_eq!(run("[4, 2, 7] | max | print"), vec!["7"]);
+}
+
+#[test]
+fn return_in_lambda() {
+    assert_eq!(
+        run("[1, -2, 3] | map x ->\n\tif x < 0\n\t\treturn 0\n\tx * 2\n| print"),
+        vec!["[2, 0, 6]"],
+    );
+}
+
+#[test]
+fn cond_match() {
+    assert_eq!(
+        run("let x = 7\nmatch\n\tx > 10 => \"big\"\n\tx > 5 => \"medium\"\n\t_ => \"small\"\n| print"),
+        vec!["medium"],
+    );
+    assert_eq!(
+        run("let x = 15\nmatch\n\tx % 3 == 0 and x % 5 == 0 => \"FizzBuzz\"\n\tx % 3 == 0 => \"Fizz\"\n\tx % 5 == 0 => \"Buzz\"\n\t_ => x\n| print"),
+        vec!["FizzBuzz"],
+    );
+}
+
+#[test]
+fn bool_builtin() {
+    assert_eq!(run("bool 0 | print"), vec!["false"]);
+    assert_eq!(run("bool 1 | print"), vec!["true"]);
+    assert_eq!(run("bool nil | print"), vec!["false"]);
+    assert_eq!(run("bool \"hello\" | print"), vec!["true"]);
+}
+
+#[test]
+fn replace_builtin() {
+    assert_eq!(run("\"hello world\" | replace \"world\" \"slop\" | print"), vec!["hello slop"]);
+    assert_eq!(run("\"aaa\" | replace \"a\" \"b\" | print"), vec!["bbb"]);
+    assert_eq!(run("\"abc\" | replace \"x\" \"y\" | print"), vec!["abc"]);
+}
+
+#[test]
+fn starts_with_ends_with() {
+    assert_eq!(run("\"hello\" | starts_with \"hel\" | print"), vec!["true"]);
+    assert_eq!(run("\"hello\" | starts_with \"world\" | print"), vec!["false"]);
+    assert_eq!(run("\"hello\" | ends_with \"llo\" | print"), vec!["true"]);
+    assert_eq!(run("\"hello\" | ends_with \"hel\" | print"), vec!["false"]);
+}
+
+#[test]
+fn upper_lower() {
+    assert_eq!(run("\"hello\" | upper | print"), vec!["HELLO"]);
+    assert_eq!(run("\"HELLO\" | lower | print"), vec!["hello"]);
+    assert_eq!(run("\"Hello World\" | upper | print"), vec!["HELLO WORLD"]);
+}
+
+#[test]
+fn index_of_builtin() {
+    assert_eq!(run("\"hello\" | index_of \"ll\" | print"), vec!["2"]);
+    assert_eq!(run("\"hello\" | index_of \"xyz\" | print"), vec!["nil"]);
+    assert_eq!(run("[10, 20, 30] | index_of 20 | print"), vec!["1"]);
+    assert_eq!(run("[10, 20, 30] | index_of 99 | print"), vec!["nil"]);
+}
+
+// ============================================================
+// last, sort, reduce
+// ============================================================
+
+#[test]
+fn last_builtin() {
+    assert_eq!(run("[1, 2, 3] | last | print"), vec!["3"]);
+    assert_eq!(run("\"hello\" | last | print"), vec!["o"]);
+}
+
+#[test]
+fn sort_builtin() {
+    assert_eq!(run("[3, 1, 4, 1, 5] | sort | print"), vec!["[1, 1, 3, 4, 5]"]);
+    assert_eq!(run("[\"c\", \"a\", \"b\"] | sort | print"), vec!["[a, b, c]"]);
+    assert_eq!(run("\"dcba\" | sort | print"), vec!["abcd"]);
+}
+
+#[test]
+fn reduce_builtin() {
+    assert_eq!(run("[1, 2, 3, 4] | reduce (a, b) -> a + b | print"), vec!["10"]);
+    assert_eq!(run("[5] | reduce (a, b) -> a + b | print"), vec!["5"]);
+    assert_eq!(run("[\"a\", \"b\", \"c\"] | reduce (a, b) -> a + b | print"), vec!["abc"]);
+}
+
+// ============================================================
+// while loop
+// ============================================================
+
+#[test]
+fn while_loop_basic() {
+    assert_eq!(
+        run("let mut i = 0\nwhile i < 5\n\ti = i + 1\nprint i"),
+        vec!["5"],
+    );
+}
+
+#[test]
+fn while_loop_with_break() {
+    assert_eq!(
+        run("let mut i = 0\nlet r = while i < 100\n\ti = i + 1\n\tif i == 3\n\t\tbreak i\nr | print"),
+        vec!["3"],
+    );
+}
+
+#[test]
+fn while_false_never_runs() {
+    assert_eq!(
+        run("let mut x = 0\nwhile false\n\tx = 1\nprint x"),
+        vec!["0"],
+    );
+}
+
+// ============================================================
+// continue
+// ============================================================
+
+#[test]
+fn continue_in_for() {
+    assert_eq!(
+        run("let mut total = 0\nfor x in [1, 2, 3, 4, 5]\n\tif x % 2 == 0\n\t\tcontinue\n\ttotal = total + x\nprint total"),
+        vec!["9"],
+    );
+}
+
+#[test]
+fn continue_in_while() {
+    assert_eq!(
+        run("let mut i = 0\nlet mut total = 0\nwhile i < 10\n\ti = i + 1\n\tif i % 2 == 0\n\t\tcontinue\n\ttotal = total + i\nprint total"),
+        vec!["25"],
+    );
+}
+
+#[test]
+fn continue_in_loop() {
+    assert_eq!(
+        run("let mut i = 0\nlet mut total = 0\nloop\n\ti = i + 1\n\tif i > 5\n\t\tbreak\n\tif i % 2 == 0\n\t\tcontinue\n\ttotal = total + i\nprint total"),
+        vec!["9"],
     );
 }

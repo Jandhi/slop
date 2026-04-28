@@ -31,6 +31,9 @@ impl Parser {
             TokenKind::Let => self.parse_let(),
             TokenKind::For => self.parse_for(),
             TokenKind::Break => self.parse_break(),
+            TokenKind::Continue => { let span = self.advance().span; Ok(Expr::Continue(span)) }
+            TokenKind::While => self.parse_while(),
+            TokenKind::Return => self.parse_return(),
             TokenKind::Struct => self.parse_struct_def(),
             TokenKind::Enum => self.parse_enum_def(),
             _ => {
@@ -238,23 +241,29 @@ impl Parser {
         Ok(Expr::Break(value, span))
     }
 
+    fn parse_return(&mut self) -> Result<Expr, SlopError> {
+        let span = self.advance().span;
+        let value = self.parse_expr()?;
+        Ok(Expr::Return(Box::new(value), span))
+    }
+
     fn parse_struct_def(&mut self) -> Result<Expr, SlopError> {
         let span = self.advance().span;
         let name = self.expect_ident("expected struct name")?;
         self.expect(&TokenKind::LBrace)?;
-        self.skip_newlines();
+        self.skip_whitespace_tokens();
 
         let mut fields = Vec::new();
         if !self.check(&TokenKind::RBrace) {
             fields.push(self.expect_ident("expected field name")?);
             while self.check(&TokenKind::Comma) {
                 self.advance();
-                self.skip_newlines();
+                self.skip_whitespace_tokens();
                 if self.check(&TokenKind::RBrace) { break; }
                 fields.push(self.expect_ident("expected field name")?);
             }
         }
-        self.skip_newlines();
+        self.skip_whitespace_tokens();
         self.expect(&TokenKind::RBrace)?;
 
         Ok(Expr::StructDef { name, fields, span })
@@ -264,7 +273,7 @@ impl Parser {
         let span = self.advance().span;
         let name = self.expect_ident("expected enum name")?;
         self.expect(&TokenKind::LBrace)?;
-        self.skip_newlines();
+        self.skip_whitespace_tokens();
 
         let mut variants = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
@@ -273,24 +282,24 @@ impl Parser {
 
             if self.check(&TokenKind::LBrace) {
                 self.advance();
-                self.skip_newlines();
+                self.skip_whitespace_tokens();
                 if !self.check(&TokenKind::RBrace) {
                     fields.push(self.expect_ident("expected field name")?);
                     while self.check(&TokenKind::Comma) {
                         self.advance();
-                        self.skip_newlines();
+                        self.skip_whitespace_tokens();
                         if self.check(&TokenKind::RBrace) { break; }
                         fields.push(self.expect_ident("expected field name")?);
                     }
                 }
-                self.skip_newlines();
+                self.skip_whitespace_tokens();
                 self.expect(&TokenKind::RBrace)?;
             }
 
             variants.push(EnumVariantDef { name: variant_name, fields });
 
             if self.check(&TokenKind::Comma) { self.advance(); }
-            self.skip_newlines();
+            self.skip_whitespace_tokens();
         }
         self.expect(&TokenKind::RBrace)?;
 
@@ -378,8 +387,13 @@ impl Parser {
     fn parse_pipeline(&mut self) -> Result<Expr, SlopError> {
         let mut left = self.parse_or()?;
 
-        while self.check(&TokenKind::Pipe) || self.check_after_newlines(&TokenKind::Pipe) {
-            self.skip_newlines();
+        // Track if we consumed an Indent for pipeline continuation so we can
+        // consume the matching Dedent when the pipeline ends.
+        let mut consumed_indent = false;
+
+        while self.check(&TokenKind::Pipe) || self.check_pipe_after_whitespace() {
+            let had_indent = self.skip_to_pipe();
+            if had_indent { consumed_indent = true; }
             let span = self.advance().span;
             let right = self.parse_or()?;
 
@@ -394,11 +408,88 @@ impl Parser {
             };
         }
 
+        // If we consumed an Indent, eat the matching Dedent
+        if consumed_indent {
+            self.skip_newlines();
+            if self.check(&TokenKind::Dedent) {
+                self.advance();
+            }
+        }
+
         Ok(left)
     }
 
     fn parse_or(&mut self) -> Result<Expr, SlopError> {
-        let mut left = self.parse_and()?;
+        let left = self.parse_and()?;
+        self.parse_or_with_left(left)
+    }
+
+    /// Continue parsing `or` and below from an already-parsed left-hand side.
+    fn parse_or_with_left(&mut self, mut left: Expr) -> Result<Expr, SlopError> {
+        // Continue multiplicative
+        loop {
+            let op = match &self.peek().kind {
+                TokenKind::Star => BinOp::Mul,
+                TokenKind::Slash => BinOp::Div,
+                TokenKind::Percent => BinOp::Mod,
+                _ => break,
+            };
+            let span = self.advance().span;
+            let right = self.parse_unary()?;
+            left = Expr::BinaryOp { left: Box::new(left), op, right: Box::new(right), span };
+        }
+        // Continue additive
+        loop {
+            let op = match &self.peek().kind {
+                TokenKind::Plus => BinOp::Add,
+                TokenKind::Minus => BinOp::Sub,
+                _ => break,
+            };
+            let span = self.advance().span;
+            let right = self.parse_multiplicative()?;
+            left = Expr::BinaryOp { left: Box::new(left), op, right: Box::new(right), span };
+        }
+        // Continue xor/intersect
+        while self.check(&TokenKind::Ampersand) {
+            let span = self.advance().span;
+            let right = self.parse_additive()?;
+            left = Expr::BinaryOp { left: Box::new(left), op: BinOp::Intersect, right: Box::new(right), span };
+        }
+        while self.check(&TokenKind::Caret) {
+            let span = self.advance().span;
+            let right = self.parse_additive()?;
+            left = Expr::BinaryOp { left: Box::new(left), op: BinOp::Xor, right: Box::new(right), span };
+        }
+        // Continue comparison
+        loop {
+            let op = match &self.peek().kind {
+                TokenKind::Lt => BinOp::Lt,
+                TokenKind::Gt => BinOp::Gt,
+                TokenKind::LtEq => BinOp::LtEq,
+                TokenKind::GtEq => BinOp::GtEq,
+                _ => break,
+            };
+            let span = self.advance().span;
+            let right = self.parse_range()?;
+            left = Expr::BinaryOp { left: Box::new(left), op, right: Box::new(right), span };
+        }
+        // Continue equality
+        loop {
+            let op = match &self.peek().kind {
+                TokenKind::EqEq => BinOp::Eq,
+                TokenKind::BangEq => BinOp::NotEq,
+                _ => break,
+            };
+            let span = self.advance().span;
+            let right = self.parse_comparison()?;
+            left = Expr::BinaryOp { left: Box::new(left), op, right: Box::new(right), span };
+        }
+        // Continue and/or
+        while self.check(&TokenKind::And) {
+            let span = self.advance().span;
+            let right = self.parse_equality()?;
+            left = Expr::BinaryOp { left: Box::new(left), op: BinOp::And, right: Box::new(right), span };
+        }
         while self.check(&TokenKind::Or) {
             let span = self.advance().span;
             let right = self.parse_and()?;
@@ -433,7 +524,7 @@ impl Parser {
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, SlopError> {
-        let mut left = self.parse_additive()?;
+        let mut left = self.parse_range()?;
         loop {
             let op = match &self.peek().kind {
                 TokenKind::Lt => BinOp::Lt,
@@ -443,10 +534,36 @@ impl Parser {
                 _ => break,
             };
             let span = self.advance().span;
-            let right = self.parse_additive()?;
+            let right = self.parse_range()?;
             left = Expr::BinaryOp { left: Box::new(left), op, right: Box::new(right), span };
         }
         Ok(left)
+    }
+
+    fn parse_range(&mut self) -> Result<Expr, SlopError> {
+        let left = self.parse_additive()?;
+        match &self.peek().kind {
+            TokenKind::DotDot => {
+                let span = self.advance().span;
+                // Check if there's an end value (not EOF, newline, pipe, comma, bracket, paren, etc.)
+                let end = if matches!(self.peek().kind,
+                    TokenKind::Eof | TokenKind::Newline | TokenKind::Pipe |
+                    TokenKind::Comma | TokenKind::RBracket | TokenKind::RParen |
+                    TokenKind::RBrace | TokenKind::Indent | TokenKind::Dedent
+                ) {
+                    None
+                } else {
+                    Some(Box::new(self.parse_additive()?))
+                };
+                Ok(Expr::Range { start: Box::new(left), end, inclusive: false, span })
+            }
+            TokenKind::DotDotEq => {
+                let span = self.advance().span;
+                let end = Some(Box::new(self.parse_additive()?));
+                Ok(Expr::Range { start: Box::new(left), end, inclusive: true, span })
+            }
+            _ => Ok(left),
+        }
     }
 
     fn parse_additive(&mut self) -> Result<Expr, SlopError> {
@@ -489,7 +606,7 @@ impl Parser {
                 let expr = self.parse_unary()?;
                 Ok(Expr::UnaryOp { op: UnaryOp::Neg, expr: Box::new(expr), span })
             }
-            TokenKind::Bang => {
+            TokenKind::Bang | TokenKind::Not => {
                 let span = self.advance().span;
                 let expr = self.parse_unary()?;
                 Ok(Expr::UnaryOp { op: UnaryOp::Not, expr: Box::new(expr), span })
@@ -502,7 +619,7 @@ impl Parser {
         let mut expr = self.parse_primary()?;
 
         loop {
-            if self.check(&TokenKind::LParen) {
+            if self.check(&TokenKind::LParen) && !(self.peek().after_space && self.is_arrow_params()) {
                 let span = self.advance().span;
                 let mut args = Vec::new();
                 if !self.check(&TokenKind::RParen) {
@@ -673,7 +790,7 @@ impl Parser {
     }
 
     fn is_atom_start(&self) -> bool {
-        if matches!(self.peek().kind, TokenKind::Minus | TokenKind::Bang) {
+        if matches!(self.peek().kind, TokenKind::Minus | TokenKind::Bang | TokenKind::Not) {
             // -? or !? as implicit lambda
             return self.peek_at(1).is_some_and(|t| matches!(t.kind, TokenKind::Question));
         }
@@ -681,7 +798,7 @@ impl Parser {
             self.peek().kind,
             TokenKind::Int(_) | TokenKind::Float(_) | TokenKind::StringLit(_)
             | TokenKind::InterpString(_)
-            | TokenKind::True | TokenKind::False | TokenKind::Ident(_)
+            | TokenKind::True | TokenKind::False | TokenKind::Nil | TokenKind::Ident(_)
             | TokenKind::LParen | TokenKind::LBracket | TokenKind::Question
         )
     }
@@ -700,7 +817,7 @@ impl Parser {
         }
 
         // Implicit lambda: -? or !? starts an expression that becomes a lambda
-        if matches!(self.peek().kind, TokenKind::Minus | TokenKind::Bang) && self.peek_at(1).is_some_and(|t| matches!(t.kind, TokenKind::Question)) {
+        if matches!(self.peek().kind, TokenKind::Minus | TokenKind::Bang | TokenKind::Not) && self.peek_at(1).is_some_and(|t| matches!(t.kind, TokenKind::Question)) {
             let expr = self.parse_or()?;
             let expr = if Self::contains_placeholder(&expr) {
                 Self::wrap_implicit_lambda(expr)
@@ -722,9 +839,22 @@ impl Parser {
         if !self.is_atom_start() { return Ok(None); }
 
         let mut expr = self.parse_primary()?;
-        // Consume postfix dot access and indexing on the atom
+        // Consume postfix dot access, indexing, and calls on the atom
         loop {
-            if self.check(&TokenKind::Dot) {
+            if self.check(&TokenKind::LParen) && !self.peek().after_space {
+                // Parenthesized call: len(?) etc.
+                let span = self.advance().span;
+                let mut args = Vec::new();
+                if !self.check(&TokenKind::RParen) {
+                    args.push(self.parse_expr()?);
+                    while self.check(&TokenKind::Comma) {
+                        self.advance();
+                        args.push(self.parse_expr()?);
+                    }
+                }
+                self.expect(&TokenKind::RParen)?;
+                expr = Expr::Call { callee: Box::new(expr), args, span };
+            } else if self.check(&TokenKind::Dot) {
                 let span = self.advance().span;
                 let field = self.expect_ident("expected field name after '.'")?;
                 expr = Expr::FieldAccess { object: Box::new(expr), field, span };
@@ -752,7 +882,10 @@ impl Parser {
                 break;
             }
         }
+        // If the atom contains a placeholder, continue parsing binary ops
+        // so that `int(?) + 10` becomes one implicit lambda, not just `int(?)`
         let expr = if Self::contains_placeholder(&expr) {
+            let expr = self.parse_or_with_left(expr)?;
             Self::wrap_implicit_lambda(expr)
         } else {
             expr
@@ -775,6 +908,7 @@ impl Parser {
             }
             TokenKind::True => { self.advance(); Ok(Expr::BoolLit(true, token.span)) }
             TokenKind::False => { self.advance(); Ok(Expr::BoolLit(false, token.span)) }
+            TokenKind::Nil => { self.advance(); Ok(Expr::Ident("nil".to_string(), token.span)) }
             TokenKind::Ident(name) => { let name = name.clone(); self.advance(); Ok(Expr::Ident(name, token.span)) }
             TokenKind::Part => { self.advance(); Ok(Expr::Ident("part".to_string(), token.span)) }
             TokenKind::Input => { self.advance(); Ok(Expr::Ident("input".to_string(), token.span)) }
@@ -791,6 +925,7 @@ impl Parser {
             TokenKind::LBracket => self.parse_list(),
             TokenKind::If => self.parse_if(),
             TokenKind::Loop => self.parse_loop(),
+            TokenKind::While => self.parse_while(),
             TokenKind::Match => self.parse_match(),
             TokenKind::Grid => self.parse_grid(),
             TokenKind::Question => {
@@ -823,7 +958,7 @@ impl Parser {
     }
 
     fn is_field_name_token(&self, kind: &TokenKind) -> bool {
-        matches!(kind, TokenKind::Ident(_) | TokenKind::Grid | TokenKind::Part | TokenKind::Input | TokenKind::Match)
+        matches!(kind, TokenKind::Ident(_) | TokenKind::Grid | TokenKind::Part | TokenKind::Input | TokenKind::Match | TokenKind::And | TokenKind::Or | TokenKind::Not)
     }
 
     fn parse_map_or_set_literal(&mut self) -> Result<Expr, SlopError> {
@@ -911,12 +1046,50 @@ impl Parser {
             TokenKind::Part => { self.advance(); Ok("part".to_string()) }
             TokenKind::Input => { self.advance(); Ok("input".to_string()) }
             TokenKind::Match => { self.advance(); Ok("match".to_string()) }
+            TokenKind::And => { self.advance(); Ok("and".to_string()) }
+            TokenKind::Or => { self.advance(); Ok("or".to_string()) }
+            TokenKind::Not => { self.advance(); Ok("not".to_string()) }
             _ => Err(SlopError::Parser("expected field name".to_string(), self.peek().span)),
         }
     }
 
     fn parse_match(&mut self) -> Result<Expr, SlopError> {
         let span = self.advance().span;
+
+        // Cond-style match: no scrutinee, just conditions
+        if self.check(&TokenKind::Newline) || self.check(&TokenKind::Indent) {
+            self.skip_newlines();
+            self.expect(&TokenKind::Indent)?;
+            self.skip_newlines();
+
+            let mut arms = Vec::new();
+            while !self.check(&TokenKind::Dedent) && !self.is_at_end() {
+                // Check for wildcard default arm
+                if self.peek().kind == TokenKind::Ident("_".to_string()) {
+                    self.advance();
+                    self.expect(&TokenKind::Arrow)?;
+                    let body = if self.check_after_newlines(&TokenKind::Indent) {
+                        self.parse_block()?
+                    } else {
+                        self.parse_expr()?
+                    };
+                    arms.push((Expr::BoolLit(true, span), body));
+                } else {
+                    let cond = self.parse_expr()?;
+                    self.expect(&TokenKind::Arrow)?;
+                    let body = if self.check_after_newlines(&TokenKind::Indent) {
+                        self.parse_block()?
+                    } else {
+                        self.parse_expr()?
+                    };
+                    arms.push((cond, body));
+                }
+                self.skip_newlines();
+            }
+            self.expect(&TokenKind::Dedent)?;
+            return Ok(Expr::Cond { arms, span });
+        }
+
         let scrutinee = self.parse_pipeline()?;
 
         // Expect indented block with match arms
@@ -986,6 +1159,7 @@ impl Parser {
             TokenKind::StringLit(s) => { let s = s.clone(); self.advance(); Ok(Pattern::Literal(Expr::StringLit(s, token.span))) }
             TokenKind::True => { self.advance(); Ok(Pattern::Literal(Expr::BoolLit(true, token.span))) }
             TokenKind::False => { self.advance(); Ok(Pattern::Literal(Expr::BoolLit(false, token.span))) }
+            TokenKind::Nil => { self.advance(); Ok(Pattern::Ident("nil".to_string(), token.span)) }
             _ => Err(SlopError::Parser(format!("unexpected pattern token {:?}", token.kind), token.span)),
         }
     }
@@ -1060,17 +1234,17 @@ impl Parser {
         let span = self.expect(&TokenKind::LBracket)?.span;
         let mut items = Vec::new();
 
-        self.skip_newlines();
+        self.skip_whitespace_tokens();
         if !self.check(&TokenKind::RBracket) {
             items.push(self.parse_expr()?);
             while self.check(&TokenKind::Comma) {
                 self.advance();
-                self.skip_newlines();
+                self.skip_whitespace_tokens();
                 if self.check(&TokenKind::RBracket) { break; }
                 items.push(self.parse_expr()?);
             }
         }
-        self.skip_newlines();
+        self.skip_whitespace_tokens();
         self.expect(&TokenKind::RBracket)?;
 
         Ok(Expr::ListLit(items, span))
@@ -1102,6 +1276,13 @@ impl Parser {
         Ok(Expr::Loop { body: Box::new(body), span })
     }
 
+    fn parse_while(&mut self) -> Result<Expr, SlopError> {
+        let span = self.advance().span;
+        let cond = self.parse_expr()?;
+        let body = self.parse_block()?;
+        Ok(Expr::While { cond: Box::new(cond), body: Box::new(body), span })
+    }
+
     // Helper methods
 
     fn peek(&self) -> &Token {
@@ -1123,6 +1304,28 @@ impl Parser {
     }
 
     // Check if a token kind appears after skipping newlines (without consuming)
+    /// Check if a Pipe token appears after Newline/Indent (but not Dedent).
+    /// This allows pipelines to be continued with indentation for readability.
+    /// We don't skip Dedent because a pipe after dedent belongs to the parent expression.
+    fn check_pipe_after_whitespace(&self) -> bool {
+        let mut i = self.pos;
+        while i < self.tokens.len() && matches!(self.tokens[i].kind, TokenKind::Newline | TokenKind::Indent) {
+            i += 1;
+        }
+        i > self.pos && i < self.tokens.len() && matches!(self.tokens[i].kind, TokenKind::Pipe)
+    }
+
+    /// Skip Newline/Indent tokens to reach the Pipe in a pipeline continuation.
+    /// Returns true if an Indent was consumed.
+    fn skip_to_pipe(&mut self) -> bool {
+        let mut had_indent = false;
+        while matches!(self.peek().kind, TokenKind::Newline | TokenKind::Indent) {
+            if matches!(self.peek().kind, TokenKind::Indent) { had_indent = true; }
+            self.advance();
+        }
+        had_indent
+    }
+
     fn check_after_newlines(&self, kind: &TokenKind) -> bool {
         let mut i = self.pos;
         while i < self.tokens.len() && matches!(self.tokens[i].kind, TokenKind::Newline) {
@@ -1169,6 +1372,10 @@ impl Parser {
                 Self::contains_placeholder(object) || indices.iter().any(Self::contains_placeholder)
             }
             Expr::Block(exprs, _) => exprs.iter().any(Self::contains_placeholder),
+            Expr::StringInterp(parts, _) => parts.iter().any(|p| match p {
+                StringInterpPart::Expr(e) => Self::contains_placeholder(e),
+                _ => false,
+            }),
             _ => false,
         }
     }
@@ -1204,6 +1411,13 @@ impl Parser {
             },
             Expr::Block(exprs, span) => Expr::Block(
                 exprs.into_iter().map(Self::replace_placeholders).collect(),
+                span,
+            ),
+            Expr::StringInterp(parts, span) => Expr::StringInterp(
+                parts.into_iter().map(|p| match p {
+                    StringInterpPart::Expr(e) => StringInterpPart::Expr(Box::new(Self::replace_placeholders(*e))),
+                    other => other,
+                }).collect(),
                 span,
             ),
             other => other,

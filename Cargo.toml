@@ -3,8 +3,16 @@ name = "sloplang"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [[bin]]
 name = "slop"
 path = "src/main.rs"
 
 [dependencies]
+wasm-bindgen = { version = "0.2", optional = true }
+
+[features]
+default = []
+wasm = ["wasm-bindgen"]

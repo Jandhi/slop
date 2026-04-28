@@ -56,7 +56,11 @@ fn main() {
         return;
     }
 
-    let mut interp = Interpreter::new();
+    let script_dir = std::path::Path::new(filename)
+        .parent()
+        .map(|p| if p.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { p.to_path_buf() })
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let mut interp = Interpreter::new().with_script_dir(script_dir);
     if let Err(e) = interp.run(&exprs) {
         eprintln!("{}", e.format_with_source(&source, filename));
         process::exit(1);

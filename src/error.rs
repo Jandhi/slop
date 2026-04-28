@@ -8,7 +8,34 @@ pub enum SlopError {
     Lexer(String, Span),
     Parser(String, Span),
     Runtime(String),
+}
+
+/// Internal control flow signal used by the interpreter.
+/// Separates non-error flow (break/return) from actual errors.
+#[derive(Debug, Clone)]
+pub enum Signal {
     Break(Value),
+    Continue,
+    Return(Value),
+    Error(SlopError),
+}
+
+impl From<SlopError> for Signal {
+    fn from(e: SlopError) -> Self {
+        Signal::Error(e)
+    }
+}
+
+impl Signal {
+    /// Convert an escaping signal into a SlopError for the public API.
+    pub fn into_error(self) -> SlopError {
+        match self {
+            Signal::Break(_) => SlopError::Runtime("break outside of loop".to_string()),
+            Signal::Continue => SlopError::Runtime("continue outside of loop".to_string()),
+            Signal::Return(_) => SlopError::Runtime("return outside of function".to_string()),
+            Signal::Error(e) => e,
+        }
+    }
 }
 
 impl SlopError {
@@ -25,9 +52,6 @@ impl SlopError {
             }
             SlopError::Runtime(msg) => {
                 format!("error[runtime]: {}", msg)
-            }
-            SlopError::Break(_) => {
-                format!("error[runtime]: break outside of loop")
             }
         }
     }
@@ -79,9 +103,17 @@ impl fmt::Display for SlopError {
             SlopError::Runtime(msg) => {
                 write!(f, "error[runtime]: {}", msg)
             }
-            SlopError::Break(_) => {
-                write!(f, "error[runtime]: break outside of loop")
-            }
+        }
+    }
+}
+
+impl fmt::Display for Signal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Signal::Break(_) => write!(f, "error[runtime]: break outside of loop"),
+            Signal::Continue => write!(f, "error[runtime]: continue outside of loop"),
+            Signal::Return(_) => write!(f, "error[runtime]: return outside of function"),
+            Signal::Error(e) => write!(f, "{}", e),
         }
     }
 }
