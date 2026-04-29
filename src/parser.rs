@@ -311,6 +311,39 @@ impl Parser {
         self.parse_arrow()
     }
 
+    /// Parse the right-hand side of a pipe: allows arrow lambdas but not nested pipelines.
+    fn parse_pipe_rhs(&mut self) -> Result<Expr, SlopError> {
+        // Single-param arrow: ident ->
+        if let TokenKind::Ident(name) = &self.peek().kind {
+            if self.peek_at(1).is_some_and(|t| matches!(t.kind, TokenKind::ThinArrow)) {
+                let name = name.clone();
+                let span = self.advance().span;
+                self.advance(); // consume ->
+                let body = self.parse_arrow_body()?;
+                return Ok(Expr::Fn { params: vec![name], body: Box::new(body), span });
+            }
+        }
+
+        // Multi-param arrow: (a, b) ->
+        if self.check(&TokenKind::LParen) && self.is_arrow_params() {
+            let span = self.advance().span;
+            let mut params = Vec::new();
+            if !self.check(&TokenKind::RParen) {
+                params.push(self.expect_ident("expected parameter name")?);
+                while self.check(&TokenKind::Comma) {
+                    self.advance();
+                    params.push(self.expect_ident("expected parameter name")?);
+                }
+            }
+            self.expect(&TokenKind::RParen)?;
+            self.expect(&TokenKind::ThinArrow)?;
+            let body = self.parse_arrow_body()?;
+            return Ok(Expr::Fn { params, body: Box::new(body), span });
+        }
+
+        self.parse_or()
+    }
+
     fn parse_arrow(&mut self) -> Result<Expr, SlopError> {
         // Single-param arrow: ident ->
         if let TokenKind::Ident(name) = &self.peek().kind {
@@ -395,7 +428,13 @@ impl Parser {
             let had_indent = self.skip_to_pipe();
             if had_indent { consumed_indent = true; }
             let span = self.advance().span;
-            let right = self.parse_or()?;
+            let mut right = self.parse_pipe_rhs()?;
+
+            // If RHS contains ? placeholders (e.g. `| "{?}"` or `| [?, ? * 2]`),
+            // wrap it into an implicit lambda
+            if Self::contains_placeholder(&right) {
+                right = Self::wrap_implicit_lambda(right);
+            }
 
             left = match right {
                 Expr::Call { callee, mut args, span: call_span } => {
