@@ -77,6 +77,7 @@ pub fn get_builtin(name: &str) -> Option<Value> {
         "remove" => builtin_remove,
         "keys" => builtin_keys,
         "values" => builtin_values,
+        "entries" => builtin_entries,
 
         // Combinatorics
         "choose" => builtin_combine,
@@ -162,7 +163,20 @@ fn builtin_split(args: &[Value]) -> Result<Value, String> {
         (Value::Str(s), Value::Str(sep)) => Ok(Value::List(
             s.split(sep.as_str()).map(|p| Value::Str(p.to_string())).collect()
         )),
-        _ => Err(format!("split expects (String, String)")),
+        (Value::List(items), sep) => {
+            let mut result = Vec::new();
+            let mut current = Vec::new();
+            for item in items {
+                if item == sep {
+                    result.push(Value::List(std::mem::take(&mut current)));
+                } else {
+                    current.push(item.clone());
+                }
+            }
+            result.push(Value::List(current));
+            Ok(Value::List(result))
+        }
+        _ => Err("split expects (String, String) or (List, value)".to_string()),
     }
 }
 
@@ -289,31 +303,38 @@ fn builtin_flatten(args: &[Value]) -> Result<Value, String> {
 
 fn builtin_chunks(args: &[Value]) -> Result<Value, String> {
     expect_args("chunks", args, 2)?;
-    let items = match &args[0] {
-        Value::List(items) => items,
-        other => return Err(format!("chunks expects List, got {}", other.type_name())),
-    };
     let n = match &args[1] {
         Value::Int(n) if *n > 0 => *n as usize,
         _ => return Err("chunks expects positive Int size".to_string()),
     };
-    Ok(Value::List(items.chunks(n).map(|c| Value::List(c.to_vec())).collect()))
+    match &args[0] {
+        Value::List(items) => Ok(Value::List(items.chunks(n).map(|c| Value::List(c.to_vec())).collect())),
+        Value::Str(s) => {
+            let chars: Vec<char> = s.chars().collect();
+            Ok(Value::List(chars.chunks(n).map(|c| Value::Str(c.iter().collect())).collect()))
+        }
+        other => Err(format!("chunks expects List or String, got {}", other.type_name())),
+    }
 }
 
 fn builtin_windows(args: &[Value]) -> Result<Value, String> {
     expect_args("windows", args, 2)?;
-    let items = match &args[0] {
-        Value::List(items) => items,
-        other => return Err(format!("windows expects List, got {}", other.type_name())),
-    };
     let n = match &args[1] {
         Value::Int(n) if *n > 0 => *n as usize,
         _ => return Err("windows expects positive Int size".to_string()),
     };
-    if n > items.len() {
-        return Ok(Value::List(vec![]));
+    match &args[0] {
+        Value::List(items) => {
+            if n > items.len() { return Ok(Value::List(vec![])); }
+            Ok(Value::List(items.windows(n).map(|w| Value::List(w.to_vec())).collect()))
+        }
+        Value::Str(s) => {
+            let chars: Vec<char> = s.chars().collect();
+            if n > chars.len() { return Ok(Value::List(vec![])); }
+            Ok(Value::List(chars.windows(n).map(|w| Value::Str(w.iter().collect())).collect()))
+        }
+        other => Err(format!("windows expects List or String, got {}", other.type_name())),
     }
-    Ok(Value::List(items.windows(n).map(|w| Value::List(w.to_vec())).collect()))
 }
 
 fn builtin_transpose(args: &[Value]) -> Result<Value, String> {
@@ -353,7 +374,14 @@ fn builtin_frequencies(args: &[Value]) -> Result<Value, String> {
             }
             Ok(Value::Map(counts.into_iter().map(|(k, v)| (k, Value::Int(v))).collect()))
         }
-        other => Err(format!("frequencies expects List, got {}", other.type_name())),
+        Value::Str(s) => {
+            let mut counts = std::collections::BTreeMap::new();
+            for ch in s.chars() {
+                *counts.entry(ch.to_string()).or_insert(0i64) += 1;
+            }
+            Ok(Value::Map(counts.into_iter().map(|(k, v)| (k, Value::Int(v))).collect()))
+        }
+        other => Err(format!("frequencies expects List or String, got {}", other.type_name())),
     }
 }
 
@@ -371,24 +399,9 @@ fn builtin_join(args: &[Value]) -> Result<Value, String> {
     Ok(Value::Str(parts.join(sep)))
 }
 
+// split_on is an alias for split (which now handles both strings and lists)
 fn builtin_split_on(args: &[Value]) -> Result<Value, String> {
-    expect_args("split_on", args, 2)?;
-    let items = match &args[0] {
-        Value::List(items) => items,
-        other => return Err(format!("split_on expects List, got {}", other.type_name())),
-    };
-    let sep = &args[1];
-    let mut result = Vec::new();
-    let mut current = Vec::new();
-    for item in items {
-        if item == sep {
-            result.push(Value::List(std::mem::take(&mut current)));
-        } else {
-            current.push(item.clone());
-        }
-    }
-    result.push(Value::List(current));
-    Ok(Value::List(result))
+    builtin_split(args)
 }
 
 fn builtin_repeat(args: &[Value]) -> Result<Value, String> {
@@ -841,10 +854,8 @@ fn builtin_neighbors8(args: &[Value]) -> Result<Value, String> {
 
 fn builtin_combine(args: &[Value]) -> Result<Value, String> {
     expect_args("combine", args, 2)?;
-    let items = match &args[0] {
-        Value::List(items) => items.clone(),
-        other => return Err(format!("combine expects List, got {}", other.type_name())),
-    };
+    let is_str = matches!(&args[0], Value::Str(_));
+    let items = args[0].as_list().ok_or_else(|| format!("choose expects List or String, got {}", args[0].type_name()))?;
     let k = match &args[1] {
         Value::Int(n) => *n as usize,
         other => return Err(format!("combine expects Int size, got {}", other.type_name())),
@@ -856,7 +867,8 @@ fn builtin_combine(args: &[Value]) -> Result<Value, String> {
     let mut result = Vec::new();
     let mut indices: Vec<usize> = (0..k).collect();
     loop {
-        result.push(Value::List(indices.iter().map(|&i| items[i].clone()).collect()));
+        let combo: Vec<Value> = indices.iter().map(|&i| items[i].clone()).collect();
+        result.push(if is_str { Value::rejoin_chars(&combo) } else { Value::List(combo) });
         // Find rightmost index that can be incremented
         let mut i = k;
         while i > 0 {
@@ -877,10 +889,8 @@ fn builtin_combine(args: &[Value]) -> Result<Value, String> {
 
 fn builtin_permute(args: &[Value]) -> Result<Value, String> {
     expect_args("permute", args, 2)?;
-    let items = match &args[0] {
-        Value::List(items) => items.clone(),
-        other => return Err(format!("permute expects List, got {}", other.type_name())),
-    };
+    let is_str = matches!(&args[0], Value::Str(_));
+    let items = args[0].as_list().ok_or_else(|| format!("permute expects List or String, got {}", args[0].type_name()))?;
     let k = match &args[1] {
         Value::Int(n) => *n as usize,
         other => return Err(format!("permute expects Int size, got {}", other.type_name())),
@@ -908,7 +918,14 @@ fn builtin_permute(args: &[Value]) -> Result<Value, String> {
     let mut current = Vec::new();
     let mut used = vec![false; n];
     generate(&items, k, &mut current, &mut used, &mut result);
-    Ok(Value::List(result))
+    if is_str {
+        Ok(Value::List(result.into_iter().map(|v| match v {
+            Value::List(items) => Value::rejoin_chars(&items),
+            other => other,
+        }).collect()))
+    } else {
+        Ok(Value::List(result))
+    }
 }
 
 fn builtin_input(args: &[Value]) -> Result<Value, String> {
@@ -949,6 +966,19 @@ fn builtin_values(args: &[Value]) -> Result<Value, String> {
             fields.values().cloned().collect()
         )),
         other => Err(format!("values expects Object or Struct, got {}", other.type_name())),
+    }
+}
+
+fn builtin_entries(args: &[Value]) -> Result<Value, String> {
+    expect_args("entries", args, 1)?;
+    match &args[0] {
+        Value::Map(fields) => Ok(Value::List(
+            fields.iter().map(|(k, v)| Value::List(vec![Value::Str(k.clone()), v.clone()])).collect()
+        )),
+        Value::Struct { fields, .. } => Ok(Value::List(
+            fields.iter().map(|(k, v)| Value::List(vec![Value::Str(k.clone()), v.clone()])).collect()
+        )),
+        other => Err(format!("entries expects Object or Struct, got {}", other.type_name())),
     }
 }
 

@@ -119,7 +119,7 @@
         },
         "builtin": {
             "name": "support.function.slop",
-            "match": "\\b(print|lines|words|chars|ints|split|trim|replace|starts_with|ends_with|upper|lower|index_of|int|float|bool|map|where|flat_map|flatten|find|zip|enumerate|chunks|windows|transpose|frequencies|join|split_on|repeat|sum|product|min|max|count|len|first|last|any|all|fold|reduce|sort|min_by|max_by|order_by|at|reverse|distinct|skip|take|abs|pow|sign|gcd|lcm|even|odd|contains|add|remove|push|group_by|keys|values|choose|permute|width|height|neighbors4|neighbors8|bfs|flood_fill|input|part)\\b"
+            "match": "\\b(print|lines|words|chars|ints|split|trim|replace|starts_with|ends_with|upper|lower|index_of|int|float|bool|map|where|flat_map|flatten|find|zip|enumerate|chunks|windows|transpose|frequencies|join|split_on|repeat|sum|product|min|max|count|len|first|last|any|all|fold|reduce|sort|min_by|max_by|order_by|at|reverse|distinct|skip|take|abs|pow|sign|gcd|lcm|even|odd|contains|add|remove|push|group_by|keys|values|entries|choose|permute|width|height|neighbors4|neighbors8|bfs|flood_fill|input|part)\\b"
         },
         "operator": {
             "patterns": [

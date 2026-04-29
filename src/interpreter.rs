@@ -27,7 +27,7 @@ const BUILTIN_NAMES: &[&str] = &[
     "sum", "product", "min", "max", "count", "len", "first", "last", "any", "all", "fold", "reduce",
     "min_by", "max_by", "order_by", "sort", "at", "reverse", "distinct", "skip", "take",
     "abs", "pow", "sign", "gcd", "lcm", "even", "odd",
-    "contains", "push", "add", "remove", "group_by", "keys", "values",
+    "contains", "push", "add", "remove", "group_by", "keys", "values", "entries",
     "choose", "permute",
     "bfs", "flood_fill",
     "width", "height", "neighbors4", "neighbors8",
