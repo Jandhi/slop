@@ -21,7 +21,7 @@ pub struct Interpreter {
 const BUILTIN_NAMES: &[&str] = &[
     "print", "lines", "words", "chars", "ints", "split", "trim",
     "replace", "starts_with", "ends_with", "upper", "lower", "index_of",
-    "int", "float", "bool",
+    "int", "float", "bool", "set",
     "map", "where", "flat_map", "flatten", "find", "zip", "enumerate",
     "chunks", "windows", "transpose", "frequencies", "join", "split_on", "repeat",
     "sum", "product", "min", "max", "count", "len", "first", "last", "any", "all", "fold", "reduce",

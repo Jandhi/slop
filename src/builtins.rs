@@ -30,6 +30,7 @@ pub fn get_builtin(name: &str) -> Option<Value> {
         "int" => builtin_int,
         "float" => builtin_float,
         "bool" => builtin_bool,
+        "set" => builtin_set,
 
         // Transforms (non-callback)
         "flatten" => builtin_flatten,
@@ -282,6 +283,19 @@ fn builtin_float(args: &[Value]) -> Result<Value, String> {
 fn builtin_bool(args: &[Value]) -> Result<Value, String> {
     expect_args("bool", args, 1)?;
     Ok(Value::Bool(args[0].is_truthy()))
+}
+
+fn builtin_set(args: &[Value]) -> Result<Value, String> {
+    expect_args("set", args, 1)?;
+    let items = args[0].as_list().ok_or_else(|| format!("set expects List or String, got {}", args[0].type_name()))?;
+    let mut set = std::collections::BTreeSet::new();
+    for item in &items {
+        match item.to_sortable() {
+            Some(sv) => { set.insert(sv); }
+            None => return Err(format!("cannot put {} in a set", item.type_name())),
+        }
+    }
+    Ok(Value::Set(set))
 }
 
 fn builtin_flatten(args: &[Value]) -> Result<Value, String> {
