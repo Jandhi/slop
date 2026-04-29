@@ -369,6 +369,36 @@ impl Lexer {
                             if depth > 0 { expr_src.push('}'); }
                         }
                         '\n' => { self.line += 1; expr_src.push('\n'); }
+                        // Escaped quote from the outer string: \", \'
+                        // Emit the quote directly into the expression source
+                        '\\' if self.pos + 1 < self.source.len()
+                            && (self.source[self.pos + 1] == quote
+                                || self.source[self.pos + 1] == '{'
+                                || self.source[self.pos + 1] == '}') => {
+                            self.pos += 1;
+                            expr_src.push(self.source[self.pos]);
+                        }
+                        // Handle string literals inside interpolation so that
+                        // quotes and braces within them don't confuse the extractor
+                        q @ ('"' | '\'') if q != quote => {
+                            expr_src.push(q);
+                            self.pos += 1;
+                            while self.pos < self.source.len() && self.source[self.pos] != q {
+                                if self.source[self.pos] == '\\' {
+                                    expr_src.push('\\');
+                                    self.pos += 1;
+                                    if self.pos < self.source.len() {
+                                        expr_src.push(self.source[self.pos]);
+                                    }
+                                } else {
+                                    expr_src.push(self.source[self.pos]);
+                                }
+                                self.pos += 1;
+                            }
+                            if self.pos < self.source.len() {
+                                expr_src.push(q); // closing quote
+                            }
+                        }
                         c => expr_src.push(c),
                     }
                     self.pos += 1;
