@@ -820,6 +820,22 @@ fn implicit_lambda_with_field_access() {
     );
 }
 
+#[test]
+fn implicit_lambda_list_literal() {
+    assert_eq!(
+        run("[1, 2, 3] | map [?, ? * 2] | print"),
+        vec!["[[1, 2], [2, 4], [3, 6]]"],
+    );
+}
+
+#[test]
+fn implicit_lambda_list_in_object_field() {
+    assert_eq!(
+        run("bfs({ start: 0, goal: 5, neighbors: [? + 1, ? + 2] }) | len | print"),
+        vec!["4"],
+    );
+}
+
 // ============================================================
 // BFS / flood_fill
 // ============================================================

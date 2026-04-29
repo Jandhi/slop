@@ -647,7 +647,11 @@ impl Parser {
                 if self.peek().after_space && matches!(expr, Expr::Ident(_, _)) {
                     // Space before [ on ident: paren-free call with list arg
                     let span = expr.span();
-                    let arg = self.parse_primary()?;
+                    let mut arg = self.parse_primary()?;
+                    // Wrap list containing placeholders into implicit lambda
+                    if Self::contains_placeholder(&arg) {
+                        arg = Self::wrap_implicit_lambda(arg);
+                    }
                     let mut args = vec![arg];
                     if let Some(arg2) = self.try_parse_atom()? {
                         args.push(arg2);
@@ -1372,6 +1376,7 @@ impl Parser {
                 Self::contains_placeholder(object) || indices.iter().any(Self::contains_placeholder)
             }
             Expr::Block(exprs, _) => exprs.iter().any(Self::contains_placeholder),
+            Expr::ListLit(items, _) => items.iter().any(Self::contains_placeholder),
             Expr::StringInterp(parts, _) => parts.iter().any(|p| match p {
                 StringInterpPart::Expr(e) => Self::contains_placeholder(e),
                 _ => false,
@@ -1411,6 +1416,10 @@ impl Parser {
             },
             Expr::Block(exprs, span) => Expr::Block(
                 exprs.into_iter().map(Self::replace_placeholders).collect(),
+                span,
+            ),
+            Expr::ListLit(items, span) => Expr::ListLit(
+                items.into_iter().map(Self::replace_placeholders).collect(),
                 span,
             ),
             Expr::StringInterp(parts, span) => Expr::StringInterp(
